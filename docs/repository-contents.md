@@ -129,7 +129,7 @@ The names below refer to scripts under `~/scripts` after deployment.
 | [nvim-gnome](../scripts/executable_nvim-gnome), [nvim-kitty](../scripts/executable_nvim-kitty), [nvim-xfce4](../scripts/executable_nvim-xfce4) | Run Neovim in the current terminal or a separate terminal window. | Requires `nvim.appimage` on `PATH`. `-g` opens the selected terminal. Each launcher requires [nvim-terminal](../scripts/executable_nvim-terminal) beside it. |
 | [prepend-path](../scripts/executable_prepend-path) | Print a new `PATH` with the supplied directories first. | Requires Perl. Moves existing entries to the front. The caller must assign the printed value to `PATH`. |
 | [qwen](../scripts/executable_qwen) | Start the Qwen Code Docker image. | Requires Docker. Pulls the `latest` image and mounts the current directory, `~/.qwen`, and `~/.skills`. |
-| [video2av1](../scripts/executable_video2av1) | Convert a video to AV1 with AAC audio and write a size and bitrate report. | Requires Bash, FFmpeg with `libsvtav1`, ffprobe, awk, and GNU command-line tools. Accepts a path inside the current directory. `--self-test` checks the encoder and output shape. |
+| [video2av1](../scripts/executable_video2av1) | Convert a video to AV1 with AAC audio and write a size and bitrate report. | Requires Bash, FFmpeg with `libsvtav1`, ffprobe, awk, and GNU command-line tools. Accepts a path inside the current directory. `--self-test` checks the encoder and output shape. With `VIDEO2AV1_HOST` set, the script also needs `ssh` locally and a host with FFmpeg, `libsvtav1`, `nice`, and key-based ssh auth. |
 
 The repository does not include `compose_update.conf`.
 The script header documents `COMPOSE_PROJECTS`, Cloudflare credentials, and `__SKIP__` for projects without cache purges.
@@ -146,6 +146,12 @@ The output fits within 1440 by 810 pixels, or 810 by 1440 pixels for portrait vi
 The script writes `video2av1_output/<input-name>.av1.mp4` and a companion `.report.txt` file.
 The encode uses a temporary part file, so a failed run leaves no partial output.
 The script refuses an existing output file.
+
+By default, the encoder runs on this machine.
+With `VIDEO2AV1_HOST` set, the script streams a Matroska copy of the input to that ssh host and streams the result back.
+The script remuxes the result to a faststart MP4 here.
+The remote pipe can shift container start times by one frame and add one audio priming frame; the measured content offset is about 12 ms.
+Transport settings such as a non-default port or identity file belong in `~/.ssh/config`.
 
 ## Coding agent skills
 

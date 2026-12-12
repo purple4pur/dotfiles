@@ -3,9 +3,14 @@
 # AV1 Video Conversion Script (encoder default threads, low priority)
 # Video: SVT-AV1 preset 10, CRF 34, 8-bit, long side <= 1440, short side <= 810,
 # fps <= 30.
-# CPU: encoder default thread count (all online logical processors), nice 19.
+# CPU: the encoder uses all logical processors at nice 19. Set
+# VIDEO2AV1_HOST to encode on that ssh host instead; the script then pipes the
+# source there and the result back.
 # Function: Convert video files to AV1 encoding format
 # Requires a GNU/Linux userland (GNU coreutils, GNU grep, realpath, mv -n).
+# A remote encode also needs ssh locally and FFmpeg with libsvtav1 and nice on
+# the host. The remote pipe can shift container start times by one frame and
+# add one audio priming frame.
 
 set -euo pipefail
 
@@ -15,6 +20,16 @@ for cmd in ffmpeg ffprobe nice realpath awk stat mkdir date rm mv; do
         exit 1
     fi
 done
+
+# An empty VIDEO2AV1_HOST keeps the encode on this machine. A set value
+# streams the input to that ssh host and streams the result back.
+host=${VIDEO2AV1_HOST:-}
+ssh_opts=(-o BatchMode=yes -o ConnectTimeout=10 -o Compression=no -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
+
+if [ -n "$host" ] && ! command -v ssh >/dev/null 2>&1; then
+    echo "Error: Required command 'ssh' not found" >&2
+    exit 1
+fi
 
 # Smoke test: encode generated clips and check the output shape.
 run_self_test() {
@@ -58,6 +73,11 @@ run_self_test() {
     if grep -q "Error parsing option" "$log"; then
         echo "Self-test FAILED: bad encoder option" >&2
         grep "Error parsing option" "$log" >&2
+        exit 1
+    fi
+    # A set host must use the remote path, not the local encode.
+    if [ -n "$host" ] && ! grep -qF "Host: $host (pipe over ssh)" "$log"; then
+        echo "Self-test FAILED: remote encode path did not run" >&2
         exit 1
     fi
 
@@ -141,7 +161,7 @@ run_self_test() {
         exit 1
     fi
 
-    echo "Self-test OK: 1440x810, $lp threads, audio kept, report checked, portrait and 60 fps capped"
+    echo "Self-test OK: 1440x810, $lp threads, audio kept, report checked, portrait and 60 fps capped${host:+, on $host}"
     exit 0
 }
 
@@ -153,6 +173,8 @@ case "${1:-}" in
     -h|--help)
         echo "Usage: $0 <video_file>"
         echo "       $0 --self-test"
+        echo "Set VIDEO2AV1_HOST to encode on a remote host over ssh."
+        echo "That host needs FFmpeg with libsvtav1, nice, and key-based ssh auth."
         exit 0
         ;;
 esac
@@ -231,8 +253,6 @@ case "$target_file_abs" in
         ;;
 esac
 
-mkdir -p "${target_file%/*}"
-
 # Report container-average bitrate so input and output are measured the same way.
 write_report() {
     local input_size output_size input_duration output_duration
@@ -275,6 +295,16 @@ if [ -e "$target_file" ] || [ -L "$target_file" ]; then
     exit 1
 fi
 
+# Check the encoder host before the long part starts. These tools must exist
+# on the host because the encode command uses them there.
+if [ -n "$host" ] && ! ssh -n "${ssh_opts[@]}" -- "$host" \
+    'command -v ffmpeg >/dev/null 2>&1 && command -v nice >/dev/null 2>&1 && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libsvtav1'; then
+    printf 'Error: ssh to %q failed; check the host, host key, key-based auth, and remote ffmpeg with libsvtav1\n' "$host" >&2
+    exit 1
+fi
+
+mkdir -p "${target_file%/*}"
+
 preset=10
 crf=34
 part_file="${target_file%.mp4}.part.$$.mp4"
@@ -284,19 +314,63 @@ trap 'exit 143' TERM
 
 echo "[Start] $(date '+%Y-%m-%dT%H:%M%z')"
 printf 'Starting AV1 conversion: %q -> %q\n' "$file" "$target_file"
-echo "Encoder: libsvtav1 preset $preset, CRF $crf | CPU: encoder default, nice 19"
+if [ -n "$host" ]; then
+    echo "Encoder: libsvtav1 preset $preset, CRF $crf | Host: $host (pipe over ssh)"
+else
+    echo "Encoder: libsvtav1 preset $preset, CRF $crf | CPU: encoder default, nice 19"
+fi
 echo "Conversion may take some time, please be patient..."
 
-# All logical processors, low priority. The output is written to a unique part
-# file and moved into place only after a successful encode.
+# One filter expression for both modes, so they cannot drift.
+vf_scale="fps='if(eq(source_fps\,0)\,30\,min(source_fps\,30))',scale=w='if(gte(iw\,ih)\,min(iw\,1440)\,min(iw\,810))':h='if(gte(iw\,ih)\,min(ih\,810)\,min(ih\,1440))':force_original_aspect_ratio=decrease:force_divisible_by=2"
+
+# The output is written to a unique part file and moved into place only after
+# a successful encode. The local encode uses all logical processors at low
+# priority.
+encode_local() {
+    nice -n 19 ffmpeg -hide_banner -nostdin \
+        -i "$file" \
+        -map 0:v:0 -map 0:a:0? \
+        -c:v libsvtav1 -preset "$preset" -crf "$crf" -pix_fmt yuv420p \
+        -vf "$vf_scale" \
+        -c:a aac -b:a 128k \
+        -movflags faststart \
+        "$part_file" -y
+}
+
+# The same encode runs on the remote host, reading stdin and writing stdout.
+# A pipe cannot be seeked, so the input is remuxed to Matroska first and the
+# result is remuxed to a faststart MP4 here. The transport keeps the video
+# stream and encodes the audio to FLAC, because Matroska cannot tag every
+# source audio codec.
+encode_remote() {
+    local remote_cmd
+    remote_cmd=$(cat <<REMOTE
 nice -n 19 ffmpeg -hide_banner -nostdin \
-    -i "$file" \
-    -map 0:v:0 -map 0:a:0? \
+    -i pipe:0 \
+    -map '0:v:0' -map '0:a:0?' \
     -c:v libsvtav1 -preset "$preset" -crf "$crf" -pix_fmt yuv420p \
-    -vf "fps='if(eq(source_fps\,0)\,30\,min(source_fps\,30))',scale=w='if(gte(iw\,ih)\,min(iw\,1440)\,min(iw\,810))':h='if(gte(iw\,ih)\,min(ih\,810)\,min(ih\,1440))':force_original_aspect_ratio=decrease:force_divisible_by=2" \
+    -vf "$vf_scale" \
     -c:a aac -b:a 128k \
-    -movflags faststart \
-    "$part_file" -y
+    -f matroska pipe:1
+REMOTE
+)
+    nice -n 19 ffmpeg -hide_banner -nostdin -loglevel error \
+        -i "$file" \
+        -map 0:v:0 -map 0:a:0? \
+        -c:v copy -c:a flac -f matroska - \
+    | ssh "${ssh_opts[@]}" -- "$host" "$remote_cmd" \
+    | nice -n 19 ffmpeg -hide_banner -nostdin -loglevel error \
+        -i pipe:0 \
+        -map 0:v:0 -map 0:a:0? \
+        -c copy -movflags faststart -f mp4 "$part_file" -y
+}
+
+if [ -n "$host" ]; then
+    encode_remote
+else
+    encode_local
+fi
 
 # Publish the finished file unless another process created the target first.
 mv -n -- "$part_file" "$target_file" 2>/dev/null || true
