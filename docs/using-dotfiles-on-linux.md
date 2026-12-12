@@ -97,13 +97,14 @@ for the Neovim version requirement.
 ## 5. Optional: enable coding agent skills
 
 Chezmoi deploys the [bundled skills](../dot_skills) to `~/.skills`.
-Create a symbolic link so your coding agent can find those skills:
+It also creates the OpenCode link at `~/.config/opencode/skills`.
+Create a symbolic link for the other coding agents you use:
 
 | Coding agent | Skill directory |
 | --- | --- |
 | Codex and Qwen Code | `~/.agents/skills` |
 | Claude Code | `~/.claude/skills` |
-| OpenCode | `~/.config/opencode/skills` |
+| OpenCode | `~/.config/opencode/skills`, created by chezmoi |
 
 Confirm that `~/.skills` exists before you create a link.
 If a destination already points to `~/.skills`, skip its commands.
@@ -120,10 +121,6 @@ ln -s "$HOME/.skills" "$HOME/.agents/skills"
 # Claude Code
 mkdir -p "$HOME/.claude"
 ln -s "$HOME/.skills" "$HOME/.claude/skills"
-
-# OpenCode
-mkdir -p "$HOME/.config/opencode"
-ln -s "$HOME/.skills" "$HOME/.config/opencode/skills"
 ```
 
 Start a new session in your coding agent to load the skills.

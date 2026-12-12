@@ -181,13 +181,15 @@ Use that directory as the junction destination.
 ## 6. Optional: enable coding agent skills
 
 Chezmoi deploys the [bundled skills](../dot_skills) to `%USERPROFILE%\.skills`.
-Create a directory junction so your coding agent can find those skills:
+It also creates the OpenCode link at `%USERPROFILE%\.config\opencode\skills`.
+Chezmoi needs Developer Mode or `SeCreateSymbolicLinkPrivilege` to create that link.
+Create a directory junction for the other coding agents you use:
 
 | Coding agent | Skill directory |
 | --- | --- |
 | Codex and Qwen Code | `%USERPROFILE%\.agents\skills` |
 | Claude Code | `%USERPROFILE%\.claude\skills` |
-| OpenCode | `%USERPROFILE%\.config\opencode\skills` |
+| OpenCode | `%USERPROFILE%\.config\opencode\skills`, created by chezmoi |
 
 Confirm that `%USERPROFILE%\.skills` exists before you create a junction.
 If a destination already points to that directory, skip its commands.
@@ -204,10 +206,6 @@ cmd /C mklink /J "$env:USERPROFILE\.agents\skills" "$env:USERPROFILE\.skills"
 # Claude Code
 New-Item -ItemType Directory -Path "$env:USERPROFILE\.claude" -Force | Out-Null
 cmd /C mklink /J "$env:USERPROFILE\.claude\skills" "$env:USERPROFILE\.skills"
-
-# OpenCode
-New-Item -ItemType Directory -Path "$env:USERPROFILE\.config\opencode" -Force | Out-Null
-cmd /C mklink /J "$env:USERPROFILE\.config\opencode\skills" "$env:USERPROFILE\.skills"
 ```
 
 Start a new session in your coding agent to load the skills.

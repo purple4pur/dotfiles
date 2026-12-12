@@ -150,7 +150,8 @@ The script refuses an existing output file.
 ## Coding agent skills
 
 Chezmoi deploys [dot_skills](../dot_skills) to `~/.skills`.
-The installation guides describe the links that expose this directory to coding agents.
+It also creates the OpenCode link at `~/.config/opencode/skills`.
+The installation guides describe the links for the other coding agents.
 This table lists only skills stored in this repository.
 
 The [README external resources](../README.md#external-resources) define which skills come from upstream repositories.
