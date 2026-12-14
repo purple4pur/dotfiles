@@ -84,7 +84,7 @@ git diff --cached --stat
 ```
 
 Require a non-empty diff that matches the plan and the validated tree.
-Use `/caveman-commit` for the staged milestone's outcome and reason.
+Use `caveman-commit` for the staged milestone's outcome and reason.
 Commit with the chosen author date:
 
 ```bash
