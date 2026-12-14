@@ -2492,9 +2492,12 @@ Clice is a next-generation language server for modern C++, focused on performanc
 Commands:
 - `:LspCliceShowContext`, `:LspCliceSwitchContext`, `:LspCliceResetContext`: show, choose or
   reset the compilation context of the buffer: the source file a header compiles in, or the
-  compile command of a source file listed with several.
+  compile command of a source file listed with several. Showing it also tells where the
+  buffer's command comes from.
 - `:LspCliceSwitchConfiguration`: select the build configuration (the `configuration` tags of
-  the `clice.toml` rules) clice runs from its next start.
+  the `clice.toml` rules) and restart clice under it; before Neovim 0.12, from its next start.
+- `:LspCliceSwitchSourceHeader`: open the file the buffer pairs with — a header's source, a
+  source's header, a module's interface or implementation — or pick one when several qualify.
 
 Snippet to enable the language server:
 ```lua
@@ -2502,15 +2505,36 @@ vim.lsp.enable('clice')
 ```
 
 Default config:
+- `capabilities` :
+  ```lua
+  {
+    experimental = {
+      restartServer = true
+    }
+  }
+  ```
 - `cmd` :
   ```lua
   { "clice", "serve" }
   ```
+- `cmd_env` :
+  ```lua
+  {
+    CLICE_LOG_LEVEL = "warn"
+  }
+  ```
 - `filetypes` :
   ```lua
-  { "c", "cpp", "cuda" }
+  { "c", "cpp", "cuda", "objc", "objcpp", "opencl", "hip" }
   ```
-- `on_attach`: [../lsp/clice.lua:163](../lsp/clice.lua#L163)
+- `handlers` :
+  ```lua
+  {
+    ["clice/restartServer"] = <function 1>
+  }
+  ```
+- `on_attach`: [../lsp/clice.lua:212](../lsp/clice.lua#L212)
+- `reuse_client`: [../lsp/clice.lua:212](../lsp/clice.lua#L212)
 - `root_markers` :
   ```lua
   { "clice.toml", "compile_commands.json", ".git" }
@@ -2625,7 +2649,7 @@ Default config:
   ```
 - `filetypes` :
   ```lua
-  { "c", "css", "gitcommit", "go", "haskell", "html", "java", "javascript", "javascriptreact", "lua", "markdown", "php", "python", "ruby", "rust", "swift", "toml", "text", "typescript", "typescriptreact", "zig" }
+  { "astro", "bash", "c", "cs", "cpp", "css", "dart", "elixir", "erlang", "gitcommit", "go", "haskell", "hcl", "html", "java", "javascript", "javascriptreact", "just", "tex", "lua", "markdown", "nix", "ocaml", "odin", "php", "python", "r", "ruby", "rust", "svelte", "swift", "text", "toml", "typescript", "typescriptreact", "typst", "vhdl", "vue", "yaml", "zig" }
   ```
 - `root_markers` :
   ```lua
@@ -2752,11 +2776,11 @@ Default config:
   {
     editorInfo = {
       name = "Neovim",
-      version = "0.13.0"
+      version = "0.14.0"
     },
     editorPluginInfo = {
       name = "Neovim",
-      version = "0.13.0"
+      version = "0.14.0"
     }
   }
   ```
@@ -2910,7 +2934,7 @@ Default config:
   ```
 - `root_markers` :
   ```lua
-  { ".git", "cspell.json", ".cspell.json", "cspell.json", ".cSpell.json", "cSpell.json", "cspell.config.js", "cspell.config.cjs", "cspell.config.json", "cspell.config.yaml", "cspell.config.yml", "cspell.yaml", "cspell.yml" }
+  { ".git", "cspell.json", ".cspell.json", ".cSpell.json", "cSpell.json", "cspell.config.js", "cspell.config.cjs", "cspell.config.json", "cspell.config.yaml", "cspell.config.yml", "cspell.yaml", "cspell.yml" }
   ```
 
 ---
@@ -3418,25 +3442,45 @@ The root is the outermost directory containing a `dbt_project.yml`, because ever
 Formatting is turned off, because the server formats the file on disk rather than the buffer and
 so corrupts unsaved changes ([dbt-labs/dbt#16814](https://github.com/dbt-labs/dbt/issues/16814)).
 
+The server writes its compiled SQL to `target/.lsp/`, so it doesn't overwrite the output of
+`dbt run` and `dbt compile` in `target/`.
+
 `:LspDbtCompile` shows the compiled SQL of the current model in the preview window.
+`:LspDbtShow` runs the current model and shows up to 20 of its rows there too.
 
 Snippet to enable the language server:
 ```lua
 vim.lsp.enable('dbt')
 ```
 
+Commands:
+- dbt.previewCte
+
 Default config:
 - `cmd` :
   ```lua
   { "dbt", "lsp" }
   ```
+- `cmd_env` :
+  ```lua
+  {
+    DBT_INVOCATION_ENV = "lsp",
+    DBT_LSP_USE_TARGET_LSP = "1"
+  }
+  ```
+- `commands` :
+  ```lua
+  {
+    ["dbt.previewCte"] = <function 1>
+  }
+  ```
 - `filetypes` :
   ```lua
   { "sql", "dbt" }
   ```
-- `on_attach`: [../lsp/dbt.lua:23](../lsp/dbt.lua#L23)
-- `on_init`: [../lsp/dbt.lua:23](../lsp/dbt.lua#L23)
-- `root_dir`: [../lsp/dbt.lua:23](../lsp/dbt.lua#L23)
+- `on_attach`: [../lsp/dbt.lua:81](../lsp/dbt.lua#L81)
+- `on_init`: [../lsp/dbt.lua:81](../lsp/dbt.lua#L81)
+- `root_dir`: [../lsp/dbt.lua:81](../lsp/dbt.lua#L81)
 
 ---
 
@@ -5554,7 +5598,7 @@ vim.lsp.enable('gitlab_duo')
 Default config:
 - `cmd` :
   ```lua
-  { "npx", "--@gitlab-org:registry=https://gitlab.com/api/v4/packages/npm/", "@gitlab-org/gitlab-lsp", "--stdio" }
+  { "gitlab-lsp", "--stdio" }
   ```
 - `filetypes` :
   ```lua
@@ -5565,20 +5609,20 @@ Default config:
   {
     editorInfo = {
       name = "Neovim",
-      version = "0.13.0"
+      version = "0.14.0"
     },
     editorPluginInfo = {
       name = "Neovim LSP",
-      version = "0.13.0"
+      version = "0.14.0"
     },
     extension = {
       name = "Neovim LSP Client",
-      version = "0.13.0"
+      version = "0.14.0"
     },
     ide = {
       name = "Neovim",
       vendor = "Neovim",
-      version = "0.13.0"
+      version = "0.14.0"
     }
   }
   ```
@@ -6505,6 +6549,17 @@ vim.lsp.config('hls', {
 })
 ```
 
+If you want to override the default formatters provided by HLS, you can do so like so:
+```lua
+ settings = {
+   haskell = {
+     formattingProvider = 'ormolu',
+     cabalFormattingProvider = 'cabal-gild',
+   },
+ },
+```
+See: https://haskell-language-server.readthedocs.io/en/stable/features.html#formatting
+
 Snippet to enable the language server:
 ```lua
 vim.lsp.enable('hls')
@@ -6519,16 +6574,7 @@ Default config:
   ```lua
   { "haskell", "lhaskell" }
   ```
-- `root_dir`: [../lsp/hls.lua:18](../lsp/hls.lua#L18)
-- `settings` :
-  ```lua
-  {
-    haskell = {
-      cabalFormattingProvider = "cabal-fmt",
-      formattingProvider = "ormolu"
-    }
-  }
-  ```
+- `root_dir`: [../lsp/hls.lua:29](../lsp/hls.lua#L29)
 
 ---
 
@@ -11606,7 +11652,7 @@ vim.lsp.enable('roc_ls')
 Default config:
 - `cmd` :
   ```lua
-  { "roc_language_server" }
+  { "roc", "experimental-lsp" }
   ```
 - `filetypes` :
   ```lua
@@ -12741,7 +12787,7 @@ Default config:
     activateSnykIac = "true",
     activateSnykOpenSource = "true",
     integrationName = "Neovim",
-    integrationVersion = "0.13.0",
+    integrationVersion = "0.14.0",
     token = vim.NIL,
     trustedFolders = {}
   }
@@ -14303,6 +14349,12 @@ Default config:
 - `cmd` :
   ```lua
   { "termux-language-server" }
+  ```
+- `handlers` :
+  ```lua
+  {
+    ["textDocument/publishDiagnostics"] = <function 1>
+  }
   ```
 - `root_dir`: [../lsp/termux_language_server.lua:10](../lsp/termux_language_server.lua#L10)
 
