@@ -1,14 +1,14 @@
 ---
-name: cross-review
+name: cross-review-and-fix
 description: >
-  Audit a repository, file, directory, symbol, or diff with independent reviewers
-  and agreed fixes. Use for cross review, cross review src/api.ts, cross review
-  the reorder function, 全仓审查, or 交叉审查.
+  Audit a repository, file, directory, symbol, or diff with independent reviewer
+  subagents, then apply and commit agreed fixes. Use for cross review, cross review
+  src/api.ts, cross review the reorder function, 全仓审查, or 交叉审查.
 ---
 
-# Cross review
+# Cross review and fix
 
-Collect independent reviews, check their evidence, and apply agreed fixes. Hold disputed changes for the user's decision.
+Collect independent reviews, check their evidence, and apply agreed fixes automatically. Hold disputed changes for the user's decision.
 
 ## Contract
 
@@ -18,15 +18,16 @@ Collect independent reviews, check their evidence, and apply agreed fixes. Hold 
 - Enable `record-each-step` before review-driven changes. Apply `purple-coding-style` to edited source regions.
   Run the relevant formatter and checks before each commit.
 - Use SDD.md, DESIGN.md, or README claims as design intent. Incompatible changes remain contested until the user decides.
-- Keep remote writes and PR changes outside scope. This skill requires host subagent tools.
+- Keep remote writes and PR changes outside scope. This skill requires a host that can launch independent subagents.
 - A complete report can include failed checks or incomplete dimensions. Label these limits instead of claiming verification.
 
 ## Reviewer roster
 
 Use every base dimension. Add UI only when the scope contains UI. Add removed behavior only for diff rounds.
-Run reviewers within the host slot limit, in independent batches when required.
+Run reviewers within the host's concurrency limit, in independent batches when required.
+Dimension names label briefs and reports. They are never subagent type names.
 
-| Agent | Dimension |
+| Dimension | Checks |
 |---|---|
 | `correctness` | Reachable errors, boundaries, null values, races, and async behavior. |
 | `cross-file` | Producer and consumer contracts, schemas, fields, exports, and endpoints. |
@@ -38,7 +39,7 @@ Run reviewers within the host slot limit, in independent batches when required.
 | `test-coverage` | Specific untested paths and defects existing tests would miss. |
 | `build-test` | One build and one test command per side, with deterministic results. |
 | `removed-behavior` | Diff only: preserved invariants, changed consumers, and migration needs. |
-| `interface-kit` | UI only: accessibility, typography, layout, color, and motion. |
+| `ui-ux` | UI only: accessibility, interaction, typography, layout, color, motion, and modern web platform practice. |
 
 Use [agent-briefs.md](references/agent-briefs.md) for finding fields, scope rules, and each dimension's instructions.
 The `reuse` dimension owns the over-engineering lens. Do not invoke the standalone `ponytail*` skills for this review.
@@ -76,7 +77,9 @@ Missing design document: record `design-judge: none` and **CONTINUE Step 2** wit
 
 ### 2. Collect independent reviews
 
-**Step:** Require host subagent tools before launching reviews.
+**Step:** Require a host subagent tool before launching reviews.
+Launch one subagent per planned dimension. Use the host's default or general-purpose agent type that can read files and run commands.
+Put the dimension name and brief in the task text.
 Give each planned reviewer its dimension brief, repository root, scope map, shared rules, and supplied diff when applicable.
 Give build-test the selected commands and require `[build]` and `[test]` results.
 Give reviewers the STE output rules and preserve quoted evidence exactly.
@@ -85,7 +88,7 @@ Collect every result before cross-checking. Keep all reviewers read-only.
 **Checkpoint: `finder_results`** — Every dimension has findings, an evidence-backed empty result, or an explicit failure status.
 
 **Gate:** Results complete: **CONTINUE Step 3**.
-Subagent tools absent: **STOP** with the exact limit. Do not simulate independent consensus.
+Subagent tool absent: **STOP** with the exact limit. Do not simulate independent consensus.
 Failed reviewer or unsupported empty response: relaunch that reviewer once with the missing evidence named.
 After a second failure, record `unreviewed lens` and **CONTINUE Step 3**. This limits any clean-result claim.
 Treat near-instant returns with almost no output as unsupported results.
@@ -115,6 +118,7 @@ A decisive claim lacks a code check: probe it and **RETURN Step 3**.
 
 **Step:** Require agreement or an explicit user decision before each fix.
 Enable `record-each-step`, apply `purple-coding-style`, and commit one logical change at a time.
+For UI fixes, read `interface-kit` and follow `modern-web-guidance` before editing.
 Use a Conventional Commit such as `fix(scope): <summary>`.
 Give every agreed item a fixed, skipped, or blocked outcome with a reason.
 
@@ -158,4 +162,5 @@ Wait for that decision before editing them.
 Read [STE rules](../write-docs/references/ste.md) for English prose. This reference does not invoke the `write-docs` workflow.
 Keep the user's language, exact evidence, terms, paths, commands, code, and native commit syntax.
 Apply STE to explanatory comments where source conventions permit it. STE takes precedence over caveman fragments.
+When `modern-web-guidance` guides shaped a fix, include that skill's required disclosure section.
 Check prose before delivery and revise failures. Report material limits and only checks that ran.

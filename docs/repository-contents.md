@@ -165,7 +165,7 @@ Local skills remain outside that dependency list.
 
 | Skill | Purpose | Origin |
 | --- | --- | --- |
-| [cross-review](../dot_skills/cross-review/SKILL.md) | Use independent reviewers to audit code and agree on fixes. | Local |
+| [cross-review-and-fix](../dot_skills/cross-review-and-fix/SKILL.md) | Use independent reviewer subagents to audit code, then apply agreed fixes. | Local |
 | [devops](../dot_skills/devops/SKILL.md) | Read and update the `~/devops` operations records, and bootstrap them on a new machine. | Local |
 | [purple-coding-style](../dot_skills/purple-coding-style/SKILL.md) | Apply coding conventions to source changes. | Local |
 | [record-each-step](../dot_skills/record-each-step/SKILL.md) | Commit logical changes and manage later contributions when explicitly enabled. | Local |

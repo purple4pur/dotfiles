@@ -1,4 +1,4 @@
-# Agent briefs for cross-review
+# Reviewer briefs for cross-review-and-fix
 
 Use the brief for each planned dimension. Append the repository root, scope map, and shared rules from `SKILL.md`.
 Read the shared [STE rules](../../write-docs/references/ste.md) before you write findings. Preserve exact code and quoted evidence.
@@ -112,12 +112,12 @@ Check format and schema changes against existing data. Identify migration and co
 Read the post-change files within scope. If proof requires a file outside scope, report low confidence and the missing check.
 Do not claim an invariant is absent when the required evidence is unavailable.
 
-## interface-kit
+## ui-ux
 
-Run this dimension only when Step 1 detects UI. Read the installed `interface-kit` skill.
-Use the shared finding fields. Keep its native priority as an additional field when useful.
+Run this dimension only when Step 1 detects UI. Read the installed `interface-kit` and `modern-web-guidance` skills completely.
+Use the shared finding fields. Keep a skill's native priority as an additional field when useful.
 
-Check these properties in priority order:
+Check these `interface-kit` properties in priority order:
 
 1. Accessibility: compute contrast for actual token pairs. Use 4.5:1 for ordinary text and 3:1 for large text or non-text elements.
    Check keyboard access, modal focus capture and restoration, icon-button labels, live regions, and 44×44px touch targets.
@@ -127,6 +127,12 @@ Check these properties in priority order:
    Flag `transition: all` where it causes unintended animation.
 
 Check native `alert`, `confirm`, and `prompt` calls when the project forbids them.
+
+Use the `modern-web-guidance` search and retrieve workflow for each UI pattern or client-side web capability in scope.
+Follow that skill's network and cache instructions. Compare the scoped code with each retrieved guide.
+Cite the guide `id` and a short quoted rule in each finding that a guide supports.
+If the command fails, record `modern-web-guidance: unavailable — <exact error>` and continue with `interface-kit` checks.
+
 Compute cited metrics. Keep areas without defects out of the findings.
 
 ## Orchestrator checks
