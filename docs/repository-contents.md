@@ -183,6 +183,7 @@ Local skills remain outside that dependency list.
 | [ponytail-gain](../dot_skills/ponytail-gain/SKILL.md) | Show published benchmark savings. | External |
 | [ponytail-help](../dot_skills/ponytail-help/SKILL.md) | Show the ponytail command reference. | External |
 | [ponytail-review](../dot_skills/ponytail-review/SKILL.md) | Review a change for correctness, safety, performance, and unnecessary code. | External |
+| [ponytail-task-to-pr](../dot_skills/ponytail-task-to-pr/SKILL.md) | Turn a task into a reviewed GitHub PR. Runs only when called by name. | External |
 | [show-me](../dot_skills/show-me/SKILL.md) | Explain a topic with diagrams and focused visual artifacts. | External |
 | [write-docs](../dot_skills/write-docs/SKILL.md) | Write and revise technical documents. | External |
 
