@@ -116,13 +116,13 @@ run_self_test() {
         exit 1
     fi
 
-    # The report must hold all three lines and use finite values.
+    # The report must hold the recipe and size lines and use finite values.
     report="$output.report.txt"
     if [ ! -f "$report" ]; then
         echo "Self-test FAILED: report missing" >&2
         exit 1
     fi
-    for label in Input Output Saved; do
+    for label in Source Video Changes Audio Encoder Input Output Saved Time; do
         if ! grep -q "^$label:" "$report"; then
             echo "Self-test FAILED: report line '$label' missing" >&2
             exit 1
@@ -214,16 +214,33 @@ case "$file_abs" in
 esac
 file_rel=${file_abs#"$cwd_prefix"}
 
+# Read one key=value field from `ffprobe -of default=noprint_wrappers=1`.
+probe_field() {
+    printf '%s\n' "$1" | awk -F= -v key="$2" '
+        $1 == key { print substr($0, length(key) + 2); exit }
+    '
+}
+
 # Refuse inputs that carry no video stream, such as audio-only files.
-if ! video_stream=$(ffprobe -v error -select_streams v:0 \
-    -show_entries stream=index -of csv=p=0 -- "$file"); then
+if ! input_video_info=$(ffprobe -v error -select_streams v:0 \
+    -show_entries stream=index,codec_name,width,height,r_frame_rate \
+    -of default=noprint_wrappers=1 -- "$file"); then
     printf 'Error: Could not read %q as a video\n' "$file" >&2
     exit 1
 fi
-if [ -z "$video_stream" ]; then
+if [ -z "$input_video_info" ]; then
     printf 'Error: No video stream found in %q\n' "$file" >&2
     exit 1
 fi
+in_vcodec=$(probe_field "$input_video_info" codec_name)
+in_width=$(probe_field "$input_video_info" width)
+in_height=$(probe_field "$input_video_info" height)
+in_fps=$(probe_field "$input_video_info" r_frame_rate)
+
+input_audio_info=$(ffprobe -v error -select_streams a:0 \
+    -show_entries stream=codec_name -of default=noprint_wrappers=1 -- "$file" || true)
+in_acodec=$(probe_field "$input_audio_info" codec_name)
+[ -n "$in_acodec" ] || in_acodec=none
 
 # Remove the extension from the basename only, so dots in directory names and
 # extensionless files keep their full name.
@@ -253,21 +270,44 @@ case "$target_file_abs" in
         ;;
 esac
 
-# Report container-average bitrate so input and output are measured the same way.
+# Report the transformation recipe and container-average bitrates, so input
+# and output are measured the same way.
 write_report() {
     local input_size output_size input_duration output_duration
+    local output_video_info out_vcodec out_width out_height out_fps
+    local elapsed encoder_location end_iso
 
     input_size=$(stat -c%s -- "$file") || return 1
     output_size=$(stat -c%s -- "$target_file") || return 1
     input_duration=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 -- "$file") || return 1
     output_duration=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 -- "$target_file") || return 1
+    output_video_info=$(ffprobe -v error -select_streams v:0 \
+        -show_entries stream=codec_name,width,height,r_frame_rate \
+        -of default=noprint_wrappers=1 -- "$target_file") || return 1
+    out_vcodec=$(probe_field "$output_video_info" codec_name)
+    out_width=$(probe_field "$output_video_info" width)
+    out_height=$(probe_field "$output_video_info" height)
+    out_fps=$(probe_field "$output_video_info" r_frame_rate)
+    elapsed=$((end_epoch - start_epoch))
+    end_iso=$(date '+%Y-%m-%dT%H:%M%z')
+    if [ -n "$host" ]; then
+        encoder_location="host $host (pipe over ssh)"
+    else
+        encoder_location="local, nice 19"
+    fi
 
     # Replace a stale report or symlink instead of writing through it.
     if [ -e "$report_file" ] || [ -L "$report_file" ]; then
         rm -f -- "$report_file" || return 1
     fi
 
-    awk -v input_size="$input_size" -v output_size="$output_size" -v input_duration="$input_duration" -v output_duration="$output_duration" '
+    awk -v input_size="$input_size" -v output_size="$output_size" \
+        -v input_duration="$input_duration" -v output_duration="$output_duration" \
+        -v source_file="$file" -v target_file="$target_file" \
+        -v in_vcodec="$in_vcodec" -v in_width="$in_width" -v in_height="$in_height" -v in_fps="$in_fps" \
+        -v out_vcodec="$out_vcodec" -v out_width="$out_width" -v out_height="$out_height" -v out_fps="$out_fps" \
+        -v in_acodec="$in_acodec" -v preset="$preset" -v crf="$crf" \
+        -v encoder_location="$encoder_location" -v elapsed="$elapsed" -v end_iso="$end_iso" '
         function format_size(bytes, units, unit_index, negative, result) {
             negative = bytes < 0
             if (negative) bytes = -bytes
@@ -276,15 +316,64 @@ write_report() {
             result = sprintf(bytes < 10 && unit_index > 1 ? "%.2f %s" : "%.0f %s", bytes, units[unit_index])
             return negative ? "-" result : result
         }
+        function fps_value(rate, parts) {
+            split(rate, parts, "/")
+            if (parts[1] + 0 == 0) return 0
+            return (parts[1] + 0) / ((parts[2] + 0 == 0) ? 1 : parts[2] + 0)
+        }
+        function format_fps(rate, parts, value) {
+            if (rate == "") return "?"
+            split(rate, parts, "/")
+            if (parts[1] + 0 == 0 || (parts[2] != "" && parts[2] + 0 == 0)) return "?"
+            value = fps_value(rate)
+            if (value - int(value) < 0.005) return sprintf("%d", int(value + 0.5))
+            return sprintf("%.2f", value)
+        }
+        function format_duration(seconds, remaining) {
+            seconds = int(seconds + 0)
+            if (seconds >= 3600) {
+                remaining = seconds % 3600
+                return sprintf("%dh %dm %ds", int(seconds / 3600), int(remaining / 60), remaining % 60)
+            }
+            if (seconds >= 60) return sprintf("%dm %ds", int(seconds / 60), seconds % 60)
+            return sprintf("%ds", seconds)
+        }
         BEGIN {
             if (input_duration !~ /^[0-9]+([.][0-9]+)?$/ || input_duration <= 0 ||
                 output_duration !~ /^[0-9]+([.][0-9]+)?$/ || output_duration <= 0 ||
-                input_size <= 0) exit 1
+                input_size <= 0 || out_width == "" || out_height == "") exit 1
             input_rate = input_size * 8 / input_duration / 1000000
             output_rate = output_size * 8 / output_duration / 1000000
-            printf "Input:  %s | %.1f Mb/s\n", format_size(input_size), input_rate
-            printf "Output: %s | %.1f Mb/s\n", format_size(output_size), output_rate
-            printf "Saved:  %s (%.1f%%) | %.1f Mb/s (%.1f%%)\n", format_size(input_size - output_size), (input_size - output_size) * 100 / input_size, input_rate - output_rate, (input_rate - output_rate) * 100 / input_rate
+
+            change_parts = ""
+            if (in_width != out_width || in_height != out_height) {
+                in_long = in_width > in_height ? in_width : in_height
+                out_long = out_width > out_height ? out_width : out_height
+                if (out_long + 0 < in_long + 0) {
+                    change_parts = sprintf("downscaled %.2fx", out_long / in_long)
+                } else {
+                    change_parts = "dimensions adjusted"
+                }
+            }
+            if (fps_value(in_fps) > fps_value(out_fps) + 0.01 && fps_value(in_fps) > 30.01) {
+                cap = sprintf("fps capped %s -> %s", format_fps(in_fps), format_fps(out_fps))
+                change_parts = change_parts == "" ? cap : change_parts ", " cap
+            }
+            if (change_parts == "") change_parts = "none (already within caps)"
+
+            audio_text = (in_acodec == "" || in_acodec == "none") ? "none" : in_acodec " -> aac 128k"
+            speed = elapsed > 0 ? input_duration / elapsed : 0
+
+            printf "video2av1 report\n"
+            printf "Source:  %s -> %s\n", source_file, target_file
+            printf "Video:   %sx%s @ %s fps (%s) -> %sx%s @ %s fps (%s)\n", in_width, in_height, format_fps(in_fps), in_vcodec, out_width, out_height, format_fps(out_fps), out_vcodec
+            printf "Changes: %s\n", change_parts
+            printf "Audio:   %s\n", audio_text
+            printf "Encoder: libsvtav1 preset %s, CRF %s | %s\n", preset, crf, encoder_location
+            printf "Input:   %s | %.1f Mb/s\n", format_size(input_size), input_rate
+            printf "Output:  %s | %.1f Mb/s\n", format_size(output_size), output_rate
+            printf "Saved:   %s (%.1f%%) | %.1f Mb/s (%.1f%%)\n", format_size(input_size - output_size), (input_size - output_size) * 100 / input_size, input_rate - output_rate, (input_rate - output_rate) * 100 / input_rate
+            printf "Time:    %s (%.1fx realtime) | %s\n", format_duration(elapsed), speed, end_iso
         }
     ' > "$report_file"
 }
@@ -312,7 +401,9 @@ trap 'if [ -n "${part_file:-}" ]; then rm -f -- "$part_file"; fi' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-echo "[Start] $(date '+%Y-%m-%dT%H:%M%z')"
+start_iso=$(date '+%Y-%m-%dT%H:%M%z')
+start_epoch=$(date +%s)
+echo "[Start] $start_iso"
 printf 'Starting AV1 conversion: %q -> %q\n' "$file" "$target_file"
 if [ -n "$host" ]; then
     echo "Encoder: libsvtav1 preset $preset, CRF $crf | Host: $host (pipe over ssh)"
@@ -386,6 +477,7 @@ fi
 part_file=""
 
 # A successful run produces both the video and its report.
+end_epoch=$(date +%s)
 if ! write_report; then
     if ! rm -f -- "$report_file"; then
         printf 'Warning: Could not remove partial report: %q\n' "$report_file" >&2
