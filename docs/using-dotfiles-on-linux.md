@@ -45,6 +45,10 @@ chezmoi init --apply https://github.com/purple4pur/dotfiles.git
 Chezmoi copies configuration files into your home directory. Install the
 applications separately. Add the shell setup to `~/.bashrc` in step 3.
 
+`chezmoi apply` also downloads the Maple Mono font from GitHub to
+`~/.local/share/fonts/MapleMono/`. The download is about 160 MB. Without
+GitHub access, run `chezmoi apply --exclude=externals`.
+
 ## 3. Enable the Bash setup
 
 Add this line once to `~/.bashrc`:
@@ -72,7 +76,8 @@ source ~/.config/.tcsh_setup
 Restart tcsh to load the setup.
 
 Starship needs no additional initialization line. If prompt symbols are missing,
-select a terminal font that contains those symbols, such as a [Nerd Font](https://www.nerdfonts.com/).
+select a terminal font that contains those symbols. The Maple Mono font from step 2
+contains them. Select `Maple Mono Normal NL NF CN` in your terminal settings.
 
 ## 4. Optional: use the application configurations
 

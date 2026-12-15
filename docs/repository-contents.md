@@ -17,6 +17,8 @@ Chezmoi converts source names into deployed names:
 | `exact_` | Removes the prefix and removes entries absent from the source directory. |
 
 [`.chezmoiignore`](../.chezmoiignore) excludes `README.md` and `docs/` from deployment.
+[`.chezmoiexternal.toml.tmpl`](../.chezmoiexternal.toml.tmpl) lists files that chezmoi downloads during `chezmoi apply`. Git stores only the URL and the checksum.
+Chezmoi runs the scripts in [`.chezmoiscripts`](../.chezmoiscripts) and does not deploy them.
 Chezmoi deploys scripts to `~/scripts`, without an automatic addition to `PATH`.
 Applications, shell profile additions, and coding agent skill links require separate setup.
 
@@ -85,6 +87,7 @@ The repository includes terminal settings and theme assets:
 | [tmux configuration](../dot_tmux.conf) | `~/.tmux.conf` | Window and pane numbering starts at one. Includes window reorder keys, a popup terminal, and a custom status bar. |
 | [GNOME Terminal files](../dot_config/gnome-terminal) | `~/.config/gnome-terminal/` | Brogrammer profile export, `import-profile.sh`, and export and import notes. Import the profile into dconf separately. |
 | [Kitty theme](../dot_config/kitty/themes/brogrammer-light.conf) | `~/.config/kitty/themes/brogrammer-light.conf` | Brogrammer Light theme. Select or include the theme separately. |
+| [Maple Mono font](../.chezmoiexternal.toml.tmpl) | `~/.local/share/fonts/MapleMono/` | Maple Mono Normal NL NF CN, 16 TTF files and the license. Linux only. Select the font in your terminal separately. |
 | [Xfce Terminal theme](../dot_config/xfce4/private_terminal/colorschemes/Brogrammer.theme) | `~/.config/xfce4/terminal/colorschemes/Brogrammer.theme` | Brogrammer theme. Select the theme in Xfce Terminal. |
 | [Goneovim settings](../dot_config/goneovim/settings.toml) | `~/.config/goneovim/settings.toml` | Enables smooth cursor movement. |
 | [herdr configuration](../dot_config/herdr/config.toml) | `~/.config/herdr/config.toml` | Disables onboarding and uses symbol status indicators. Pane arrangement bindings require the separately installed `crierr/herdr-arrange` plugin. |
@@ -92,6 +95,20 @@ The repository includes terminal settings and theme assets:
 tmux uses its default prefix.
 After the prefix, `Shift+Left` and `Shift+Right` move the current window.
 The backtick key opens a popup terminal with 80 percent width and height.
+
+### Maple Mono font
+
+Chezmoi downloads the pinned release archive from GitHub and checks its SHA-256 hash.
+A hash mismatch stops `chezmoi apply` before chezmoi writes a font file.
+The font files use 321 MB on disk.
+Chezmoi also keeps about 304 MB of the archive in `~/.cache/chezmoi`.
+Each `chezmoi diff` and `chezmoi apply` reads the archive from that cache.
+
+After the font files change, the [font cache script](../.chezmoiscripts/run_onchange_after_refresh-font-cache.sh.tmpl) runs `fc-cache -f`.
+To apply the other files without the download, run `chezmoi apply --exclude=externals`.
+
+To change the font version, edit the tag in `url` and the `checksum.sha256` value together.
+The [upgrade-dotfile-deps skill](../dot_skills/upgrade-dotfile-deps/SKILL.md) checks for a new release and bumps both values.
 
 ## mpv configuration
 
@@ -192,7 +209,7 @@ Local skills remain outside that dependency list.
 Use this command from the repository root to list the tracked configurations, scripts, and skill entry points:
 
 ```bash
-git ls-files dot_config dot_vim dot_vimrc dot_ctags dot_tmux.conf scripts 'dot_skills/*/SKILL.md'
+git ls-files .chezmoiexternal.toml.tmpl .chezmoiscripts dot_config dot_vim dot_vimrc dot_ctags dot_tmux.conf scripts 'dot_skills/*/SKILL.md'
 ```
 
 The [external resource list](../README.md#external-resources) records upstream sources for bundled dependencies.

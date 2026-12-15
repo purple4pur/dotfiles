@@ -81,8 +81,15 @@ Include the VS Code PowerShell terminal if that terminal uses a different profil
 Display `$PROFILE` in each host to find the correct file.
 
 Starship needs no additional initialization line.
-If prompt symbols are missing, install a font that contains those symbols, such as a
-[Nerd Font](https://www.nerdfonts.com/). Select the font in your terminal settings.
+If prompt symbols are missing, install a font that contains those symbols.
+Use Maple Mono NL NF CN from [subframe7536/maple-font](https://github.com/subframe7536/maple-font/releases/latest):
+
+1. Download `MapleMonoNL-NF-CN.zip` from the latest release.
+2. Extract the archive.
+3. Select the `.ttf` files, right-click them, and select **Install**.
+4. In your terminal settings, select `Maple Mono NL NF CN`.
+
+Chezmoi does not install this font on Windows.
 
 ## 4. Optional: connect Vim and Neovim
 

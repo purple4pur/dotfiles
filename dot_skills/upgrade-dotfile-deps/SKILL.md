@@ -3,7 +3,8 @@ name: upgrade-dotfile-deps
 description: >
   Inspect or upgrade vendored dependencies in the chezmoi dotfiles repo. Use for
   upgrade deps, sync deps to upstream, check dep updates, upgrades of vendored
-  skills or mpv and nvim plugins, and refresh vendored copies.
+  skills or mpv and nvim plugins, Maple Mono font version checks and bumps, and
+  refresh vendored copies.
 ---
 
 # Upgrade dotfile dependencies
@@ -11,6 +12,8 @@ description: >
 Use README's External resources as the dependency manifest.
 Vendors are plain copies, without submodules or nested `.git` directories.
 Compare upstream evidence instead of adding version pins or a dependency manager.
+The one exception is `.chezmoiexternal.toml.tmpl`. It pins the Maple Mono release tag and the archive SHA-256.
+Chezmoi downloads that archive during `chezmoi apply`. Never commit font files to the repository.
 
 ## Standing decisions
 
@@ -55,6 +58,8 @@ If GitHub fetches fail, use this source order:
 4. Tree listing from `api.github.com/repos/O/R/git/trees/BR?recursive=1`, then `raw.githubusercontent.com` files.
 
 Codeload does not support byte-range resume. Fetch huge-repository subsets directly instead of cloning mpv.
+For the latest release tag, read the `Location` header of `curl -sSI https://github.com/O/R/releases/latest`.
+If `chezmoi` is not on `PATH`, download a release binary to `/tmp`.
 Use nvim `--headless`, never `-es`, which can read stdin as Ex commands and bypass intended `-c` checks.
 Set `XDG_CACHE_HOME`, `XDG_DATA_HOME`, and `XDG_STATE_HOME` to task-owned paths under `/tmp` for headless nvim.
 If nvim is absent, obtain a permitted portable tarball under `/tmp` through the fallback source.
@@ -86,8 +91,11 @@ git clone -q --depth 1 --single-branch URL /tmp/deps/NAME
 ```
 
 Fetch single files from raw URLs. Use Partial fetch for huge repositories, including mpv.
+For the Maple Mono external, do not clone. Fetch `MapleMonoNormalNL-NF-CN.zip` and `MapleMonoNormalNL-NF-CN.sha256` from the latest tag.
 Record clone commit IDs and dates. Record archive or raw URLs, available revisions, source types, and file checks.
 Validate archives by their contents, not `git rev-parse`.
+For the font, `sha256sum` of the zip must equal the `.sha256` value.
+Record the font family name with `fc-scan --format '%{family[0]}\n'` on the Regular TTF.
 
 **Checkpoint: `upstream_pulled`** — Complete selected sources with recorded provenance under `/tmp/deps`.
 
@@ -101,6 +109,7 @@ Network authority unavailable: **STOP** with the exact fetch and permission limi
 **Step:** Compare directories with `diff -rq --exclude=.git` and files with `cmp`.
 For restructured sources, resolve vendored basenames to upstream paths and compare directory layouts.
 For versioned files, compare declared versions with `api.github.com/repos/O/R/releases/latest`.
+For the Maple Mono external, compare the tag in `url` with the latest tag. The state is `SAME` or `BEHIND`.
 Count changed files and lines.
 
 **Checkpoint: `classification`** — Each selected dependency has one state:
@@ -114,12 +123,15 @@ Record uncertain direction as `DIVERGED` with its evidence limit.
 **Step:** Show dependency, vendor state, upstream state, and category decision in one table.
 Flag breaking changes and summarize exact local differences. Apply standing rules where they cover the change.
 Default undecided optional assets to skip. Record every authorized removal path.
+A font family name other than `Maple Mono Normal NL NF CN` is a breaking change.
+`~/.config/kitty/kitty.conf` names that family, and chezmoi does not manage that file.
 
 **Checkpoint: `plan`** — Decisions, preservation rules, exclusions, and exact removals cover every selected dependency.
 
 **Gate:** Check-only mode: **COMPLETE** with classification, sources, exclusions, and limits. Leave the repository unchanged.
 Upgrade decisions resolved: **CONTINUE Step 5**.
 Diverged non-skill dependency lacks a standing decision: **STOP** for keep, replace, or merge.
+Font family name changed: **STOP** with the old and new names. The user must also change `kitty.conf`.
 
 ### 5. Apply the plan
 
@@ -133,6 +145,8 @@ Apply only recorded decisions:
   Migrate configuration and examples to current APIs, including `vim.lsp.config` and `vim.lsp.enable` for lspconfig.
 - Small fixes: copy the upstream file.
 - Optional assets: copy only configuration-referenced files.
+- Maple Mono external: in `.chezmoiexternal.toml.tmpl`, change the tag in `url` and the `checksum.sha256` value in one edit.
+  Use the hash from the verified `.sha256` asset.
 
 **Checkpoint: `applied`** — Files match upstream through `cmp` or `diff -rq`, except deliberate exclusions and preserved modifications.
 The scoped skill set matches its allowlist, and authorized extras are absent.
@@ -171,6 +185,18 @@ Nvim unavailable and download fails: remove stale tags, record the limit, and **
   For caveman, assert exactly the two allowed skills remain from that repository and README names both.
   Confirm unrelated and user-owned skills are unchanged.
 - Mpv scripts: compare with upstream through `cmp`.
+- Maple Mono external: render the file with `chezmoi execute-template < .chezmoiexternal.toml.tmpl`.
+  Apply it to a scratch tree with task-owned paths, then list the result:
+
+  ```bash
+  mkdir -p /tmp/deps/font-dest/.local/share/fonts
+  chezmoi --source . --destination /tmp/deps/font-dest --cache /tmp/deps/font-cache \
+    --persistent-state /tmp/deps/font-state.boltdb --config /tmp/deps/none.toml \
+    apply --force /tmp/deps/font-dest/.local/share/fonts/MapleMono
+  ```
+
+  Require a clean exit, the TTF files, and `LICENSE.txt`. v7.9 has 16 TTF files. Report a different count.
+  A SHA256 mismatch error means that the hash is wrong.
 
 **Checkpoint: `verification_record`** — Check, command, result, and skipped checks with exact reasons.
 
@@ -239,7 +265,8 @@ Report selected and excluded dependencies, source revisions, classifications, de
 Include configuration migrations, README and tag status, verification commands and results, skipped checks, and commit state.
 
 Keep user-owned skills, embedded dot_vimrc code, and unrelated files outside upgrade scope.
-This skill introduces no submodules, dependency manager, version pins, or lockfiles.
+This skill introduces no submodules, dependency manager, lockfiles, or version pins other than the Maple Mono external.
+This skill does not apply the dotfiles to the live home directory.
 Report unrequested dependency updates without applying them.
 
 ## Output rules

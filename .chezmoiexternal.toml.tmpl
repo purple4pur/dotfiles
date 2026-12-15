@@ -1,0 +1,8 @@
+{{- /* Bump the tag in url and the hash together. The hash comes from the release asset MapleMonoNormalNL-NF-CN.sha256. */ -}}
+{{ if eq .chezmoi.os "linux" -}}
+[".local/share/fonts/MapleMono"]
+    type = "archive"
+    url = "https://github.com/subframe7536/maple-font/releases/download/v7.9/MapleMonoNormalNL-NF-CN.zip"
+    checksum.sha256 = "af8082c484cb1103da6c2efa4b76f403fe342f9a3ac81ff665b8c6c66c2f8863"
+    include = ["*.ttf", "LICENSE.txt"]
+{{ end -}}
