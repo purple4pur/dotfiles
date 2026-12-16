@@ -1,490 +1,477 @@
-#!/usr/bin/env bash
+#!/usr/bin/env python3
+"""Convert one video to AV1 with AAC audio and write a conversion report.
 
-# AV1 Video Conversion Script (encoder default threads, low priority)
-# Video: SVT-AV1 preset 10, CRF 34, 8-bit, long side <= 1440, short side <= 810,
-# fps <= 30.
-# CPU: the encoder uses all logical processors at nice 19. Set
-# VIDEO2AV1_HOST to encode on that ssh host instead; the script then pipes the
-# source there and the result back.
-# Function: Convert video files to AV1 encoding format
-# Requires a GNU/Linux userland (GNU coreutils, GNU grep, realpath, mv -n).
-# A remote encode also needs ssh locally and FFmpeg with libsvtav1 and nice on
-# the host. The remote pipe can shift container start times by one frame and
-# add one audio priming frame.
+Video: SVT-AV1 preset 10, CRF 34, 8-bit, long side <= 1440, short side <= 810,
+fps <= 30. Audio: the first audio stream becomes AAC 128k. Other streams drop.
+The local encode runs at nice 19 with the encoder default thread count.
 
-set -euo pipefail
+With --host (or VIDEO2AV1_HOST), the script pipes the source to that ssh host
+and pipes the result back. The host needs FFmpeg with libsvtav1, nice, and
+key-based ssh auth. The remote pipe can shift container start times by one
+frame and add one audio priming frame.
+"""
 
-for cmd in ffmpeg ffprobe nice realpath awk stat mkdir date rm mv; do
-    if ! command -v "$cmd" >/dev/null 2>&1; then
-        echo "Error: Required command '$cmd' not found" >&2
-        exit 1
-    fi
-done
+# Python 3.11 parses the next statement. Older versions stop on it and print
+# the line, so the error output names the requirement.
+try: pass
+except* OSError: "video2av1 requires Python 3.11 or newer"
 
-# An empty VIDEO2AV1_HOST keeps the encode on this machine. A set value
-# streams the input to that ssh host and streams the result back.
-host=${VIDEO2AV1_HOST:-}
-ssh_opts=(-o BatchMode=yes -o ConnectTimeout=10 -o Compression=no -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
+import argparse
+import json
+import math
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
 
-if [ -n "$host" ] && ! command -v ssh >/dev/null 2>&1; then
-    echo "Error: Required command 'ssh' not found" >&2
-    exit 1
-fi
+PRESET     = 10
+CRF        = 34
+OUTPUT_DIR = Path("video2av1_output")
+NICE       = ["nice", "-n", "19"]
+FFMPEG     = ["ffmpeg", "-hide_banner", "-nostdin"]
+SSH_OPTS   = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "Compression=no", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
 
-# Smoke test: encode generated clips and check the output shape.
-run_self_test() {
-    local input output width height script_path log lp lp_line report audio_type
-    local portrait fast portrait_dims fast_fps
-
-    # These tools are only needed by the self-test.
-    for cmd in mktemp grep tail; do
-        if ! command -v "$cmd" >/dev/null 2>&1; then
-            echo "Error: Required command '$cmd' not found" >&2
-            exit 1
-        fi
-    done
-
-    self_test_tmp=$(mktemp -d "${TMPDIR:-/tmp}/video2av1_test.XXXXXX")
-    trap 'rm -rf -- "$self_test_tmp"' EXIT
-
-    script_path=$(realpath "$0" 2>/dev/null || command -v -- "$0" 2>/dev/null || true)
-    if [ -z "$script_path" ]; then
-        echo "Self-test FAILED: cannot locate this script" >&2
-        exit 1
-    fi
-    script_path=$(realpath "$script_path")
-
-    input="$self_test_tmp/input.mp4"
-    output="$self_test_tmp/video2av1_output/input.av1.mp4"
-
-    echo "Self-test: generating test clips..."
-    ffmpeg -hide_banner -nostdin -loglevel error \
-        -f lavfi -i "testsrc2=size=1920x1080:rate=30:duration=1" \
-        -f lavfi -i "sine=frequency=440:duration=1" \
-        -c:v mpeg4 -q:v 3 -pix_fmt yuv420p \
-        -c:a aac -shortest "$input"
-
-    log="$self_test_tmp/encode.log"
-    if ! ( cd "$self_test_tmp" && "$script_path" input.mp4 ) >"$log" 2>&1; then
-        echo "Self-test FAILED: conversion failed" >&2
-        tail -20 "$log" >&2
-        exit 1
-    fi
-    if grep -q "Error parsing option" "$log"; then
-        echo "Self-test FAILED: bad encoder option" >&2
-        grep "Error parsing option" "$log" >&2
-        exit 1
-    fi
-    # A set host must use the remote path, not the local encode.
-    if [ -n "$host" ] && ! grep -qF "Host: $host (pipe over ssh)" "$log"; then
-        echo "Self-test FAILED: remote encode path did not run" >&2
-        exit 1
-    fi
-
-    # The exact thread count depends on the encoder default, so require a
-    # positive integer. nproc and the encoder can disagree on affinity hosts.
-    lp_line=$(grep -m1 -o 'Level of Parallelism: [0-9]*' "$log" || true)
-    lp=${lp_line##*: }
-    case "$lp" in
-        ''|*[!0-9]*)
-            echo "Self-test FAILED: encoder did not report a thread count" >&2
-            grep "Level of Parallelism" "$log" >&2 || true
-            exit 1
-            ;;
-    esac
-    if [ "$lp" -lt 1 ]; then
-        echo "Self-test FAILED: encoder reported zero threads" >&2
-        exit 1
-    fi
-
-    if [ ! -f "$output" ]; then
-        echo "Self-test FAILED: output missing" >&2
-        exit 1
-    fi
-
-    width=$(ffprobe -v error -select_streams v:0 -show_entries stream=width -of csv=p=0 "$output")
-    height=$(ffprobe -v error -select_streams v:0 -show_entries stream=height -of csv=p=0 "$output")
-    if [ "$width" != "1440" ] || [ "$height" != "810" ]; then
-        echo "Self-test FAILED: got ${width}x${height}, expected 1440x810" >&2
-        exit 1
-    fi
-
-    # The first audio stream must survive the conversion.
-    audio_type=$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_type -of csv=p=0 "$output")
-    if [ "$audio_type" != "audio" ]; then
-        echo "Self-test FAILED: audio stream missing" >&2
-        exit 1
-    fi
-
-    # The report must hold the recipe and size lines and use finite values.
-    report="$output.report.txt"
-    if [ ! -f "$report" ]; then
-        echo "Self-test FAILED: report missing" >&2
-        exit 1
-    fi
-    for label in Source Video Changes Audio Encoder Input Output Saved Time; do
-        if ! grep -q "^$label:" "$report"; then
-            echo "Self-test FAILED: report line '$label' missing" >&2
-            exit 1
-        fi
-    done
-    if grep -Eqi 'inf|nan' "$report"; then
-        echo "Self-test FAILED: report has non-finite values" >&2
-        exit 1
-    fi
-
-    # Portrait input must cap the long side, and 60 fps must drop to 30 fps.
-    portrait="$self_test_tmp/portrait.mp4"
-    fast="$self_test_tmp/fast.mp4"
-    ffmpeg -hide_banner -nostdin -loglevel error \
-        -f lavfi -i "testsrc2=size=1080x1920:rate=30:duration=1" \
-        -c:v mpeg4 -q:v 3 -pix_fmt yuv420p "$portrait"
-    ffmpeg -hide_banner -nostdin -loglevel error \
-        -f lavfi -i "testsrc2=size=1920x1080:rate=60:duration=1" \
-        -c:v mpeg4 -q:v 3 -pix_fmt yuv420p "$fast"
-    for name in portrait fast; do
-        if ! ( cd "$self_test_tmp" && "$script_path" "$name.mp4" ) >>"$log" 2>&1; then
-            echo "Self-test FAILED: $name conversion failed" >&2
-            tail -20 "$log" >&2
-            exit 1
-        fi
-    done
-
-    portrait_dims=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$self_test_tmp/video2av1_output/portrait.av1.mp4")
-    if [ "$portrait_dims" != "810,1440" ]; then
-        echo "Self-test FAILED: portrait got $portrait_dims, expected 810,1440" >&2
-        exit 1
-    fi
-    fast_fps=$(ffprobe -v error -select_streams v:0 -show_entries stream=r_frame_rate -of csv=p=0 "$self_test_tmp/video2av1_output/fast.av1.mp4")
-    if [ "$fast_fps" != "30/1" ]; then
-        echo "Self-test FAILED: 60 fps input got $fast_fps, expected 30/1" >&2
-        exit 1
-    fi
-
-    echo "Self-test OK: 1440x810, $lp threads, audio kept, report checked, portrait and 60 fps capped${host:+, on $host}"
-    exit 0
-}
-
-if [ "${1:-}" = "--self-test" ] && [ $# -eq 1 ]; then
-    run_self_test
-fi
-
-case "${1:-}" in
-    -h|--help)
-        echo "Usage: $0 <video_file>"
-        echo "       $0 --self-test"
-        echo "Set VIDEO2AV1_HOST to encode on a remote host over ssh."
-        echo "That host needs FFmpeg with libsvtav1, nice, and key-based ssh auth."
-        exit 0
-        ;;
-esac
-
-# Check if filename parameter is provided
-if [ $# -ne 1 ]; then
-    echo "Error: Please provide exactly one video filename to convert" >&2
-    echo "Usage: $0 <video_file>"
-    echo "       $0 --self-test"
-    exit 1
-fi
-
-file="$1"
-
-# A leading hyphen would be parsed as an option by stat and ffprobe.
-case "$file" in
-    -*) file="./$file" ;;
-esac
-
-# Check if file exists
-if [ ! -f "$file" ]; then
-    printf 'Error: File %q does not exist\n' "$file" >&2
-    exit 1
-fi
-
-# Keep inputs inside the current directory so the mirrored output path cannot
-# escape video2av1_output.
-cwd_abs=$(realpath -m .)
-cwd_prefix="${cwd_abs%/}/"
-file_abs=$(realpath -m -- "$file")
-case "$file_abs" in
-    "$cwd_prefix"*) ;;
-    *)
-        printf 'Error: Input file %q must resolve inside the current directory\n' "$file" >&2
-        exit 1
-        ;;
-esac
-file_rel=${file_abs#"$cwd_prefix"}
-
-# Read one key=value field from `ffprobe -of default=noprint_wrappers=1`.
-probe_field() {
-    printf '%s\n' "$1" | awk -F= -v key="$2" '
-        $1 == key { print substr($0, length(key) + 2); exit }
-    '
-}
-
-# Refuse inputs that carry no video stream, such as audio-only files.
-if ! input_video_info=$(ffprobe -v error -select_streams v:0 \
-    -show_entries stream=index,codec_name,width,height,r_frame_rate \
-    -of default=noprint_wrappers=1 -- "$file"); then
-    printf 'Error: Could not read %q as a video\n' "$file" >&2
-    exit 1
-fi
-if [ -z "$input_video_info" ]; then
-    printf 'Error: No video stream found in %q\n' "$file" >&2
-    exit 1
-fi
-in_vcodec=$(probe_field "$input_video_info" codec_name)
-in_width=$(probe_field "$input_video_info" width)
-in_height=$(probe_field "$input_video_info" height)
-in_fps=$(probe_field "$input_video_info" r_frame_rate)
-
-input_audio_info=$(ffprobe -v error -select_streams a:0 \
-    -show_entries stream=codec_name -of default=noprint_wrappers=1 -- "$file" || true)
-in_acodec=$(probe_field "$input_audio_info" codec_name)
-[ -n "$in_acodec" ] || in_acodec=none
-
-# Remove the extension from the basename only, so dots in directory names and
-# extensionless files keep their full name.
-file_dir="${file_rel%/*}"
-if [ "$file_dir" = "$file_rel" ]; then
-    file_dir=""
-fi
-file_base="${file_rel##*/}"
-file_base="${file_base%.*}"
-if [ -z "$file_base" ]; then
-    file_base="${file_rel##*/}"
-fi
-file_no_ext="${file_dir:+$file_dir/}${file_base}"
-
-# Build an output path that mirrors any input subdirectories.
-target_dir="video2av1_output"
-target_file="${target_dir}/${file_no_ext}.av1.mp4"
-report_file="${target_file}.report.txt"
-
-target_dir_abs=$(realpath -m "$target_dir")
-target_file_abs=$(realpath -m "$target_file")
-case "$target_file_abs" in
-    "$target_dir_abs"/*) ;;
-    *)
-        echo "Error: Output path must stay within '$target_dir'" >&2
-        exit 1
-        ;;
-esac
-
-# Report the transformation recipe and container-average bitrates, so input
-# and output are measured the same way.
-write_report() {
-    local input_size output_size input_duration output_duration
-    local output_video_info out_vcodec out_width out_height out_fps
-    local elapsed encoder_location end_iso
-
-    input_size=$(stat -c%s -- "$file") || return 1
-    output_size=$(stat -c%s -- "$target_file") || return 1
-    input_duration=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 -- "$file") || return 1
-    output_duration=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 -- "$target_file") || return 1
-    output_video_info=$(ffprobe -v error -select_streams v:0 \
-        -show_entries stream=codec_name,width,height,r_frame_rate \
-        -of default=noprint_wrappers=1 -- "$target_file") || return 1
-    out_vcodec=$(probe_field "$output_video_info" codec_name)
-    out_width=$(probe_field "$output_video_info" width)
-    out_height=$(probe_field "$output_video_info" height)
-    out_fps=$(probe_field "$output_video_info" r_frame_rate)
-    elapsed=$((end_epoch - start_epoch))
-    end_iso=$(date '+%Y-%m-%dT%H:%M%z')
-    if [ -n "$host" ]; then
-        encoder_location="host $host (pipe over ssh)"
-    else
-        encoder_location="local, nice 19"
-    fi
-
-    # Replace a stale report or symlink instead of writing through it.
-    if [ -e "$report_file" ] || [ -L "$report_file" ]; then
-        rm -f -- "$report_file" || return 1
-    fi
-
-    awk -v input_size="$input_size" -v output_size="$output_size" \
-        -v input_duration="$input_duration" -v output_duration="$output_duration" \
-        -v source_file="$file" -v target_file="$target_file" \
-        -v in_vcodec="$in_vcodec" -v in_width="$in_width" -v in_height="$in_height" -v in_fps="$in_fps" \
-        -v out_vcodec="$out_vcodec" -v out_width="$out_width" -v out_height="$out_height" -v out_fps="$out_fps" \
-        -v in_acodec="$in_acodec" -v preset="$preset" -v crf="$crf" \
-        -v encoder_location="$encoder_location" -v elapsed="$elapsed" -v end_iso="$end_iso" '
-        function format_size(bytes, units, unit_index, negative, result) {
-            negative = bytes < 0
-            if (negative) bytes = -bytes
-            split("B KiB MiB GiB TiB", units, " ")
-            for (unit_index = 1; bytes >= 1024 && unit_index < 5; unit_index++) bytes /= 1024
-            result = sprintf(bytes < 10 && unit_index > 1 ? "%.2f %s" : "%.0f %s", bytes, units[unit_index])
-            return negative ? "-" result : result
-        }
-        function fps_value(rate, parts) {
-            split(rate, parts, "/")
-            if (parts[1] + 0 == 0) return 0
-            return (parts[1] + 0) / ((parts[2] + 0 == 0) ? 1 : parts[2] + 0)
-        }
-        function format_fps(rate, parts, value) {
-            if (rate == "") return "?"
-            split(rate, parts, "/")
-            if (parts[1] + 0 == 0 || (parts[2] != "" && parts[2] + 0 == 0)) return "?"
-            value = fps_value(rate)
-            if (value - int(value) < 0.005) return sprintf("%d", int(value + 0.5))
-            return sprintf("%.2f", value)
-        }
-        function format_duration(seconds, remaining) {
-            seconds = int(seconds + 0)
-            if (seconds >= 3600) {
-                remaining = seconds % 3600
-                return sprintf("%dh %dm %ds", int(seconds / 3600), int(remaining / 60), remaining % 60)
-            }
-            if (seconds >= 60) return sprintf("%dm %ds", int(seconds / 60), seconds % 60)
-            return sprintf("%ds", seconds)
-        }
-        BEGIN {
-            if (input_duration !~ /^[0-9]+([.][0-9]+)?$/ || input_duration <= 0 ||
-                output_duration !~ /^[0-9]+([.][0-9]+)?$/ || output_duration <= 0 ||
-                input_size <= 0 || out_width == "" || out_height == "") exit 1
-            input_rate = input_size * 8 / input_duration / 1000000
-            output_rate = output_size * 8 / output_duration / 1000000
-
-            change_parts = ""
-            if (in_width != out_width || in_height != out_height) {
-                in_long = in_width > in_height ? in_width : in_height
-                out_long = out_width > out_height ? out_width : out_height
-                if (out_long + 0 < in_long + 0) {
-                    change_parts = sprintf("downscaled %.2fx", out_long / in_long)
-                } else {
-                    change_parts = "dimensions adjusted"
-                }
-            }
-            if (fps_value(in_fps) > fps_value(out_fps) + 0.01 && fps_value(in_fps) > 30.01) {
-                cap = sprintf("fps capped %s -> %s", format_fps(in_fps), format_fps(out_fps))
-                change_parts = change_parts == "" ? cap : change_parts ", " cap
-            }
-            if (change_parts == "") change_parts = "none (already within caps)"
-
-            audio_text = (in_acodec == "" || in_acodec == "none") ? "none" : in_acodec " -> aac 128k"
-            speed = elapsed > 0 ? input_duration / elapsed : 0
-
-            printf "video2av1 report\n"
-            printf "Source:  %s -> %s\n", source_file, target_file
-            printf "Video:   %sx%s @ %s fps (%s) -> %sx%s @ %s fps (%s)\n", in_width, in_height, format_fps(in_fps), in_vcodec, out_width, out_height, format_fps(out_fps), out_vcodec
-            printf "Changes: %s\n", change_parts
-            printf "Audio:   %s\n", audio_text
-            printf "Encoder: libsvtav1 preset %s, CRF %s | %s\n", preset, crf, encoder_location
-            printf "Input:   %s | %.1f Mb/s\n", format_size(input_size), input_rate
-            printf "Output:  %s | %.1f Mb/s\n", format_size(output_size), output_rate
-            printf "Saved:   %s (%.1f%%) | %.1f Mb/s (%.1f%%)\n", format_size(input_size - output_size), (input_size - output_size) * 100 / input_size, input_rate - output_rate, (input_rate - output_rate) * 100 / input_rate
-            printf "Time:    %s (%.1fx realtime) | %s\n", format_duration(elapsed), speed, end_iso
-        }
-    ' > "$report_file"
-}
-
-# Re-encode every input, retaining only the first video and audio streams.
-if [ -e "$target_file" ] || [ -L "$target_file" ]; then
-    printf 'Error: Target file %q already exists\n' "$target_file" >&2
-    exit 1
-fi
-
-# Check the encoder host before the long part starts. These tools must exist
-# on the host because the encode command uses them there.
-if [ -n "$host" ] && ! ssh -n "${ssh_opts[@]}" -- "$host" \
-    'command -v ffmpeg >/dev/null 2>&1 && command -v nice >/dev/null 2>&1 && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libsvtav1'; then
-    printf 'Error: ssh to %q failed; check the host, host key, key-based auth, and remote ffmpeg with libsvtav1\n' "$host" >&2
-    exit 1
-fi
-
-mkdir -p "${target_file%/*}"
-
-preset=10
-crf=34
-part_file="${target_file%.mp4}.part.$$.mp4"
-trap 'if [ -n "${part_file:-}" ]; then rm -f -- "$part_file"; fi' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
-start_iso=$(date '+%Y-%m-%dT%H:%M%z')
-start_epoch=$(date +%s)
-echo "[Start] $start_iso"
-printf 'Starting AV1 conversion: %q -> %q\n' "$file" "$target_file"
-if [ -n "$host" ]; then
-    echo "Encoder: libsvtav1 preset $preset, CRF $crf | Host: $host (pipe over ssh)"
-else
-    echo "Encoder: libsvtav1 preset $preset, CRF $crf | CPU: encoder default, nice 19"
-fi
-echo "Conversion may take some time, please be patient..."
-
-# One filter expression for both modes, so they cannot drift.
-vf_scale="fps='if(eq(source_fps\,0)\,30\,min(source_fps\,30))',scale=w='if(gte(iw\,ih)\,min(iw\,1440)\,min(iw\,810))':h='if(gte(iw\,ih)\,min(ih\,810)\,min(ih\,1440))':force_original_aspect_ratio=decrease:force_divisible_by=2"
-
-# The output is written to a unique part file and moved into place only after
-# a successful encode. The local encode uses all logical processors at low
-# priority.
-encode_local() {
-    nice -n 19 ffmpeg -hide_banner -nostdin \
-        -i "$file" \
-        -map 0:v:0 -map 0:a:0? \
-        -c:v libsvtav1 -preset "$preset" -crf "$crf" -pix_fmt yuv420p \
-        -vf "$vf_scale" \
-        -c:a aac -b:a 128k \
-        -movflags faststart \
-        "$part_file" -y
-}
-
-# The same encode runs on the remote host, reading stdin and writing stdout.
-# A pipe cannot be seeked, so the input is remuxed to Matroska first and the
-# result is remuxed to a faststart MP4 here. The transport keeps the video
-# stream and encodes the audio to FLAC, because Matroska cannot tag every
-# source audio codec.
-encode_remote() {
-    local remote_cmd
-    remote_cmd=$(cat <<REMOTE
-nice -n 19 ffmpeg -hide_banner -nostdin \
-    -i pipe:0 \
-    -map '0:v:0' -map '0:a:0?' \
-    -c:v libsvtav1 -preset "$preset" -crf "$crf" -pix_fmt yuv420p \
-    -vf "$vf_scale" \
-    -c:a aac -b:a 128k \
-    -f matroska pipe:1
-REMOTE
+# Cap fps at 30, then fit the long side in 1440 and the short side in 810.
+# FFmpeg reads "\," as a literal comma inside each filter expression.
+VIDEO_FILTER = (
+    r"fps='if(eq(source_fps\,0)\,30\,min(source_fps\,30))',"
+    r"scale=w='if(gte(iw\,ih)\,min(iw\,1440)\,min(iw\,810))'"
+    r":h='if(gte(iw\,ih)\,min(ih\,810)\,min(ih\,1440))'"
+    r":force_original_aspect_ratio=decrease:force_divisible_by=2"
 )
-    nice -n 19 ffmpeg -hide_banner -nostdin -loglevel error \
-        -i "$file" \
-        -map 0:v:0 -map 0:a:0? \
-        -c:v copy -c:a flac -f matroska - \
-    | ssh "${ssh_opts[@]}" -- "$host" "$remote_cmd" \
-    | nice -n 19 ffmpeg -hide_banner -nostdin -loglevel error \
-        -i pipe:0 \
-        -map 0:v:0 -map 0:a:0? \
-        -c copy -movflags faststart -f mp4 "$part_file" -y
-}
 
-if [ -n "$host" ]; then
-    encode_remote
-else
-    encode_local
-fi
+# Keep the first video stream and the optional first audio stream.
+FIRST_STREAMS = ["-map", "0:v:0", "-map", "0:a:0?"]
 
-# Publish the finished file unless another process created the target first.
-mv -n -- "$part_file" "$target_file" 2>/dev/null || true
-if [ -e "$part_file" ]; then
-    if [ -e "$target_file" ]; then
-        printf 'Error: %q appeared during conversion; finished output kept at %q\n' "$target_file" "$part_file" >&2
-    else
-        printf 'Error: Could not move finished output to %q; kept at %q\n' "$target_file" "$part_file" >&2
-    fi
-    part_file=""
-    exit 1
-fi
-part_file=""
+# Local and remote encodes share these arguments, so the two modes match.
+ENCODE_ARGS = [
+    *FIRST_STREAMS,
+    "-c:v", "libsvtav1", "-preset", str(PRESET), "-crf", str(CRF), "-pix_fmt", "yuv420p",
+    "-vf", VIDEO_FILTER,
+    "-c:a", "aac", "-b:a", "128k",
+]
 
-# A successful run produces both the video and its report.
-end_epoch=$(date +%s)
-if ! write_report; then
-    if ! rm -f -- "$report_file"; then
-        printf 'Warning: Could not remove partial report: %q\n' "$report_file" >&2
-    fi
-    echo "Error: Could not write conversion report" >&2
-    exit 3
-fi
-printf 'Conversion completed! Output file: %q\n' "$target_file"
-printf 'Report: %q\n' "$report_file"
-echo "[Finish] $(date '+%Y-%m-%dT%H:%M%z')"
+REMOTE_CHECK  = "command -v ffmpeg >/dev/null 2>&1 && command -v nice >/dev/null 2>&1 && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libsvtav1"
+REPORT_LABELS = ("Source", "Video", "Changes", "Audio", "Encoder", "Input", "Output", "Saved", "Time")
+
+
+class Failure(Exception):
+    """A user-facing error with the process exit code."""
+
+    def __init__(self, message: str, code: int = 1) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass(frozen=True, slots=True)
+class Media:
+    """Facts about the first video and audio streams of one file."""
+
+    vcodec:   str
+    width:    int
+    height:   int
+    fps:      str
+    acodec:   str | None
+    duration: float | None
+
+
+def q(path: Path | str) -> str:
+    return shlex.quote(str(path))
+
+
+def now_iso() -> str:
+    return datetime.now().astimezone().strftime("%Y-%m-%dT%H:%M%z")
+
+
+def require(*commands: str) -> None:
+    for command in commands:
+        if shutil.which(command) is None:
+            raise Failure(f"Error: Required command '{command}' not found")
+
+
+def positive_float(value: object) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) and number > 0 else None
+
+
+def probe(path: Path) -> Media | None:
+    """Read stream facts with one ffprobe call. Return None without video."""
+    entries = "format=duration:stream=codec_type,codec_name,width,height,r_frame_rate"
+    result  = subprocess.run(["ffprobe", "-v", "error", "-show_entries", entries, "-of", "json", str(path)], stdout=subprocess.PIPE, text=True)
+    if result.returncode != 0:
+        raise Failure(f"Error: Could not read {q(path)} as a video")
+
+    # ffprobe lists streams in file order, so the first match is v:0 or a:0.
+    data    = json.loads(result.stdout or "{}")
+    streams = data.get("streams", [])
+    video   = next((s for s in streams if s.get("codec_type") == "video"), None)
+    audio   = next((s for s in streams if s.get("codec_type") == "audio"), {})
+    if video is None:
+        return None
+    return Media(
+        vcodec=video.get("codec_name", "?"),
+        width=int(video.get("width", 0)),
+        height=int(video.get("height", 0)),
+        fps=video.get("r_frame_rate", ""),
+        acodec=audio.get("codec_name"),
+        duration=positive_float(data.get("format", {}).get("duration")),
+    )
+
+
+def fps_value(rate: str) -> float:
+    """Convert an ffprobe rate such as "30000/1001" to frames per second."""
+    numerator, _, denominator = rate.partition("/")
+    try:
+        top    = float(numerator)
+        bottom = float(denominator or 1)
+    except ValueError:
+        return 0.0
+    return top / bottom if top and bottom else 0.0
+
+
+def format_fps(rate: str) -> str:
+    value = fps_value(rate)
+    if value == 0:
+        return "?"
+    return str(round(value)) if abs(value - round(value)) < 0.005 else f"{value:.2f}"
+
+
+def format_size(size: float) -> str:
+    """Format bytes with binary units, for example 1536 -> "1.50 KiB"."""
+    sign  = "-" if size < 0 else ""
+    value = abs(size)
+    units = ["B", "KiB", "MiB", "GiB", "TiB"]
+    index = 0
+    while value >= 1024 and index < len(units) - 1:
+        value /= 1024
+        index += 1
+    digits = 2 if value < 10 and index > 0 else 0
+    return f"{sign}{value:.{digits}f} {units[index]}"
+
+
+def format_duration(seconds: float) -> str:
+    hours, rest     = divmod(int(seconds), 3600)
+    minutes, second = divmod(rest, 60)
+    if hours:
+        return f"{hours}h {minutes}m {second}s"
+    if minutes:
+        return f"{minutes}m {second}s"
+    return f"{second}s"
+
+
+def build_report(
+    source: Path,
+    target: Path,
+    before: Media,
+    after: Media,
+    elapsed: int,
+    host: str | None,
+) -> str:
+    """Describe the conversion recipe and container-average bitrates.
+
+    Both bitrates come from file size and container duration, so input and
+    output use the same measure.
+    """
+    in_size  = source.stat().st_size
+    out_size = target.stat().st_size
+    if before.duration is None or after.duration is None or in_size <= 0:
+        raise ValueError("missing size or duration")
+    if min(before.width, before.height, after.width, after.height) <= 0:
+        raise ValueError("missing video dimensions")
+
+    in_rate  = in_size * 8 / before.duration / 1_000_000
+    out_rate = out_size * 8 / after.duration / 1_000_000
+
+    changes = []
+    if (before.width, before.height) != (after.width, after.height):
+        in_long  = max(before.width, before.height)
+        out_long = max(after.width, after.height)
+        changes.append(f"downscaled {out_long / in_long:.2f}x" if out_long < in_long else "dimensions adjusted")
+    in_fps  = fps_value(before.fps)
+    out_fps = fps_value(after.fps)
+    if in_fps > out_fps + 0.01 and in_fps > 30.01:
+        changes.append(f"fps capped {format_fps(before.fps)} -> {format_fps(after.fps)}")
+
+    audio    = f"{before.acodec} -> aac 128k" if before.acodec else "none"
+    location = f"host {host} (pipe over ssh)" if host else "local, nice 19"
+    speed    = before.duration / elapsed if elapsed > 0 else 0.0
+    saved    = in_size - out_size
+
+    return "\n".join([
+        "video2av1 report",
+        f"Source:  {source} -> {target}",
+        f"Video:   {before.width}x{before.height} @ {format_fps(before.fps)} fps ({before.vcodec}) -> {after.width}x{after.height} @ {format_fps(after.fps)} fps ({after.vcodec})",
+        f"Changes: {', '.join(changes) or 'none (already within caps)'}",
+        f"Audio:   {audio}",
+        f"Encoder: libsvtav1 preset {PRESET}, CRF {CRF} | {location}",
+        f"Input:   {format_size(in_size)} | {in_rate:.1f} Mb/s",
+        f"Output:  {format_size(out_size)} | {out_rate:.1f} Mb/s",
+        f"Saved:   {format_size(saved)} ({saved * 100 / in_size:.1f}%) | {in_rate - out_rate:.1f} Mb/s ({(in_rate - out_rate) * 100 / in_rate:.1f}%)",
+        f"Time:    {format_duration(elapsed)} ({speed:.1f}x realtime) | {now_iso()}",
+        "",
+    ])
+
+
+def encode_local(source: Path, part: Path) -> None:
+    code = subprocess.run([*NICE, *FFMPEG, "-i", str(source), *ENCODE_ARGS, "-movflags", "faststart", "-y", str(part)]).returncode
+    if code != 0:
+        raise Failure(f"Error: ffmpeg failed with exit code {code}")
+
+
+def encode_remote(source: Path, part: Path, host: str) -> None:
+    """Run the encode on host through a three-stage pipe.
+
+    A pipe has no seek, so the local stage remuxes the input to Matroska and
+    the last stage remuxes the result to a faststart MP4. The transport copies
+    the video and carries the audio as FLAC, which Matroska tags for every
+    source audio codec.
+    """
+    remote_cmd = shlex.join([*NICE, *FFMPEG, "-i", "pipe:0", *ENCODE_ARGS, "-f", "matroska", "pipe:1"])
+    stages     = [
+        ("local demux", [*NICE, *FFMPEG, "-loglevel", "error", "-i", str(source), *FIRST_STREAMS, "-c:v", "copy", "-c:a", "flac", "-f", "matroska", "pipe:1"]),
+        ("remote encode", ["ssh", *SSH_OPTS, "--", host, remote_cmd]),
+        ("local mux", [*NICE, *FFMPEG, "-loglevel", "error", "-i", "pipe:0", *FIRST_STREAMS, "-c", "copy", "-movflags", "faststart", "-f", "mp4", "-y", str(part)]),
+    ]
+
+    procs: list[subprocess.Popen[bytes]] = []
+    try:
+        upstream = None
+        for index, (_, command) in enumerate(stages):
+            last = index == len(stages) - 1
+            proc = subprocess.Popen(command, stdin=upstream, stdout=None if last else subprocess.PIPE)
+            # Close the parent copy so each stage sees end of input when the
+            # previous stage exits.
+            if upstream is not None:
+                upstream.close()
+            upstream = proc.stdout
+            procs.append(proc)
+        codes = [proc.wait() for proc in procs]
+    finally:
+        # Stop stages that still run after an interrupt or a setup error.
+        for proc in procs:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait()
+
+    failed = [f"{name} exit {code}" for (name, _), code in zip(stages, codes) if code != 0]
+    if failed:
+        raise Failure(f"Error: Remote encode failed ({', '.join(failed)})")
+
+
+def publish(part: Path, target: Path) -> bool:
+    """Move part to target unless target exists. Return False on a conflict."""
+    try:
+        # A hard link fails atomically when target exists.
+        os.link(part, target)
+    except FileExistsError:
+        return False
+    except OSError:
+        # exFAT and similar file systems need a checked rename instead.
+        if target.exists() or target.is_symlink():
+            return False
+        part.rename(target)
+        return True
+    part.unlink()
+    return True
+
+
+def convert(name: str, host: str | None) -> None:
+    require("ffmpeg", "ffprobe", "nice", *(["ssh"] if host else []))
+
+    source = Path(name)
+    if not source.is_file():
+        raise Failure(f"Error: File {q(name)} does not exist")
+
+    # Inputs stay inside the current directory, so the mirrored output path
+    # stays inside OUTPUT_DIR.
+    cwd        = Path.cwd().resolve()
+    source_abs = source.resolve()
+    if not source_abs.is_relative_to(cwd):
+        raise Failure(f"Error: Input file {q(name)} must resolve inside the current directory")
+    source_rel = source_abs.relative_to(cwd)
+
+    before = probe(source_abs)
+    if before is None:
+        raise Failure(f"Error: No video stream found in {q(name)}")
+
+    # Drop the last extension only. Dotfiles and extensionless names stay whole.
+    stem   = source_rel.name.rpartition(".")[0] or source_rel.name
+    target = OUTPUT_DIR / source_rel.parent / f"{stem}.av1.mp4"
+    report = target.with_name(f"{target.name}.report.txt")
+    part   = target.with_name(f"{stem}.av1.part.{os.getpid()}.mp4")
+    if not target.resolve().is_relative_to(OUTPUT_DIR.resolve()):
+        raise Failure(f"Error: Output path must stay within '{OUTPUT_DIR}'")
+    if target.exists() or target.is_symlink():
+        raise Failure(f"Error: Target file {q(target)} already exists")
+
+    # Check the encoder host before the long encode starts.
+    if host and subprocess.run(["ssh", "-n", *SSH_OPTS, "--", host, REMOTE_CHECK]).returncode != 0:
+        raise Failure(f"Error: ssh to {q(host)} failed; check the host, host key, key-based auth, and remote ffmpeg with libsvtav1")
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    print(f"[Start] {now_iso()}")
+    print(f"Starting AV1 conversion: {q(source_rel)} -> {q(target)}")
+    where = f"Host: {host} (pipe over ssh)" if host else "CPU: encoder default, nice 19"
+    print(f"Encoder: libsvtav1 preset {PRESET}, CRF {CRF} | {where}")
+    print("Conversion may take some time, please be patient...")
+
+    # Encode into a unique part file and publish it only after success.
+    keep_part = False
+    try:
+        if host:
+            encode_remote(source_abs, part, host)
+        else:
+            encode_local(source_abs, part)
+        try:
+            moved = publish(part, target)
+        except OSError as exc:
+            keep_part = True
+            raise Failure(f"Error: Could not move finished output to {q(target)}; kept at {q(part)}") from exc
+        if not moved:
+            keep_part = True
+            raise Failure(f"Error: {q(target)} appeared during conversion; finished output kept at {q(part)}")
+    finally:
+        if not keep_part:
+            part.unlink(missing_ok=True)
+
+    # A successful run produces both the video and its report.
+    elapsed = int(time.monotonic() - started)
+    try:
+        after = probe(target)
+        if after is None:
+            raise ValueError("output has no video stream")
+        text = build_report(source_rel, target, before, after, elapsed, host)
+        # Replace a stale report or symlink with a new file.
+        report.unlink(missing_ok=True)
+        with report.open("x") as handle:
+            handle.write(text)
+    except (Failure, OSError, ValueError) as exc:
+        try:
+            report.unlink(missing_ok=True)
+        except OSError:
+            print(f"Warning: Could not remove partial report: {q(report)}", file=sys.stderr)
+        raise Failure("Error: Could not write conversion report", code=3) from exc
+
+    print(f"Conversion completed! Output file: {q(target)}")
+    print(f"Report: {q(report)}")
+    print(f"[Finish] {now_iso()}")
+
+
+def make_clip(
+    path: Path,
+    size: str,
+    rate: int,
+    audio: bool = False,
+) -> None:
+    command = [*FFMPEG, "-loglevel", "error", "-f", "lavfi", "-i", f"testsrc2=size={size}:rate={rate}:duration=1"]
+    if audio:
+        command += ["-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:a", "aac", "-shortest"]
+    command += ["-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p", str(path)]
+    if subprocess.run(command).returncode != 0:
+        raise Failure(f"Self-test FAILED: could not generate {path.name}")
+
+
+def expect(condition: bool, message: str) -> None:
+    if not condition:
+        raise Failure(f"Self-test FAILED: {message}")
+
+
+def self_test(host: str | None) -> None:
+    """Encode generated clips with this script and check the output shape."""
+    require("ffmpeg", "ffprobe", "nice", *(["ssh"] if host else []))
+    script = Path(__file__).resolve()
+
+    with tempfile.TemporaryDirectory(prefix="video2av1_test.") as tmp_name:
+        tmp = Path(tmp_name)
+        print("Self-test: generating test clips...")
+        make_clip(tmp / "input.mp4", "1920x1080", 30, audio=True)
+        make_clip(tmp / "portrait.mp4", "1080x1920", 30)
+        make_clip(tmp / "fast.mp4", "1920x1080", 60)
+
+        threads = 0
+        for clip in ("input", "portrait", "fast"):
+            # Pass the host explicitly, so an empty --host also overrides
+            # VIDEO2AV1_HOST in the child.
+            result = subprocess.run([sys.executable, str(script), "--host", host or "", f"{clip}.mp4"], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+            log    = result.stdout
+            if result.returncode != 0:
+                print("\n".join(log.splitlines()[-20:]), file=sys.stderr)
+            expect(result.returncode == 0, f"{clip} conversion failed")
+            expect("Error parsing option" not in log, f"bad encoder option in {clip}")
+            expect(not host or f"Host: {host} (pipe over ssh)" in log, "remote encode path did not run")
+
+            # The thread count depends on the encoder and CPU affinity, so
+            # any positive count passes.
+            found = re.search(r"Level of Parallelism: (\d+)", log)
+            expect(found is not None and int(found[1]) >= 1, "encoder did not report a thread count")
+            threads = threads or int(found[1])
+
+        output = tmp / OUTPUT_DIR / "input.av1.mp4"
+        expect(output.is_file(), "output missing")
+        media = probe(output)
+        expect(media is not None and (media.width, media.height) == (1440, 810), f"got {media and media.width}x{media and media.height}, expected 1440x810")
+        expect(media.acodec is not None, "audio stream missing")
+
+        report = output.with_name(f"{output.name}.report.txt")
+        expect(report.is_file(), "report missing")
+        text = report.read_text()
+        for label in REPORT_LABELS:
+            expect(re.search(rf"^{label}:", text, re.MULTILINE) is not None, f"report line '{label}' missing")
+        expect(re.search(r"inf|nan", text, re.IGNORECASE) is None, "report has non-finite values")
+
+        portrait = probe(tmp / OUTPUT_DIR / "portrait.av1.mp4")
+        fast     = probe(tmp / OUTPUT_DIR / "fast.av1.mp4")
+        expect(portrait is not None and (portrait.width, portrait.height) == (810, 1440), "portrait output is not 810x1440")
+        expect(fast is not None and fast.fps == "30/1", f"60 fps input got {fast and fast.fps}, expected 30/1")
+
+    suffix = f", on {host}" if host else ""
+    print(f"Self-test OK: 1440x810, {threads} threads, audio kept, report checked, portrait and 60 fps capped{suffix}")
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Convert a video inside the current directory to AV1 under video2av1_output/.",
+        epilog="The host needs FFmpeg with libsvtav1, nice, and key-based ssh auth. Use ./NAME or -- NAME for a file name that starts with '-'.",
+    )
+    parser.add_argument("--host", default=os.environ.get("VIDEO2AV1_HOST", ""), help="encode on this ssh host (default: $VIDEO2AV1_HOST, empty for local)")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("file", nargs="?", help="video file inside the current directory")
+    mode.add_argument("--self-test", action="store_true", help="encode generated clips and check the output shape")
+    return parser.parse_args()
+
+
+def main() -> int:
+    # Keep progress lines in order with the ffmpeg output that follows them.
+    sys.stdout.reconfigure(line_buffering=True)
+    # SystemExit runs the cleanup in each finally block, as Ctrl-C does.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+
+    args = parse_args()
+    host = args.host or None
+    try:
+        if args.self_test:
+            self_test(host)
+        else:
+            convert(args.file, host)
+    except Failure as exc:
+        print(exc, file=sys.stderr)
+        return exc.code
+    except KeyboardInterrupt:
+        return 130
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
