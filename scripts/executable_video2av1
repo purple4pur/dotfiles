@@ -287,7 +287,7 @@ def publish(part: Path, target: Path) -> bool:
         return False
     except OSError:
         # exFAT and similar file systems need a checked rename instead.
-        if target.exists() or target.is_symlink():
+        if os.path.lexists(target):
             return False
         part.rename(target)
         return True
@@ -323,7 +323,7 @@ def convert(name: str, host: str | None) -> None:
     part   = target.with_name(f"{stem}.av1.part.{os.getpid()}.mp4")
     if not target.resolve().is_relative_to(OUTPUT_DIR.resolve()):
         raise Failure(f"Error: Output path must stay within '{OUTPUT_DIR}'")
-    if target.exists() or target.is_symlink():
+    if os.path.lexists(target):
         raise Failure(f"Error: Target file {q(target)} already exists")
 
     # Check the encoder host before the long encode starts.
