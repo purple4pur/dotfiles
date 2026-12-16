@@ -160,7 +160,8 @@ The launcher loads that input into a read-only buffer.
 
 `video2av1` keeps the first video stream and the first audio stream.
 The output fits within 1440 by 810 pixels, or 810 by 1440 pixels for portrait video, at up to 30 fps.
-The script writes `video2av1_output/<input-name>.av1.mp4` and a companion `.report.txt` file.
+The script writes `video2av1_output/<input-dir>/<input-stem>.av1.mp4` and a companion `.av1.mp4.report.txt` file.
+The stem drops the last extension only, so `clip.mov` and `clip.mp4` in one directory share one output name.
 The encode uses a temporary part file, so a failed run leaves no partial output.
 The script refuses an existing output file.
 
