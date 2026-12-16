@@ -450,7 +450,9 @@ def self_test(host: str | None) -> None:
         text = report.read_text()
         for label in REPORT_LABELS:
             expect(re.search(rf"^{label}:", text, re.MULTILINE) is not None, f"report line '{label}' missing")
-        expect(re.search(r"inf|nan", text, re.IGNORECASE) is None, "report has non-finite values")
+        # Check the number lines only. Host and file names can contain "inf" or "nan".
+        numbers = "\n".join(line for line in text.splitlines() if line.startswith(("Input:", "Output:", "Saved:", "Time:")))
+        expect(re.search(r"\b(?:inf|nan)\b", numbers, re.IGNORECASE) is None, "report has non-finite values")
 
         portrait = probe(tmp / OUTPUT_DIR / "portrait.av1.mp4")
         fast     = probe(tmp / OUTPUT_DIR / "fast.av1.mp4")
