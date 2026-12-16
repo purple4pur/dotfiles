@@ -296,8 +296,6 @@ def publish(part: Path, target: Path) -> bool:
 
 
 def convert(name: str, host: str | None) -> None:
-    require("ffmpeg", "ffprobe", "nice", *(["ssh"] if host else []))
-
     source = Path(name)
     if not source.is_file():
         raise Failure(f"Error: File {q(name)} does not exist")
@@ -430,8 +428,6 @@ def expect(condition: bool, message: str) -> None:
 
 def self_test(host: str | None) -> None:
     """Encode generated clips with this script and check the output shape."""
-    require("ffmpeg", "ffprobe", "nice", *(["ssh"] if host else []))
-
     with tempfile.TemporaryDirectory(prefix="video2av1_test.") as tmp_name:
         tmp = Path(tmp_name)
         print("Self-test: generating test clips...")
@@ -490,7 +486,6 @@ def benchmark(host: str | None) -> None:
     Each time covers the whole run of this script: probe, encode, any ssh
     transfer, publish, and report. Clip generation stays outside the timing.
     """
-    require("ffmpeg", "ffprobe", "nice", *(["ssh"] if host else []))
     where = f"host {host} (pipe over ssh)" if host else "local, nice 19"
 
     with tempfile.TemporaryDirectory(prefix="video2av1_bench.") as tmp_name:
@@ -553,6 +548,7 @@ def main() -> int:
     args = parse_args()
     host = args.host or None
     try:
+        require("ffmpeg", "ffprobe", "nice", *(["ssh"] if host else []))
         if args.self_test:
             self_test(host)
         elif args.benchmark:
