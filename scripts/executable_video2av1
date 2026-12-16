@@ -403,7 +403,16 @@ def run_script(workdir: Path, host: str | None, clip: str) -> subprocess.Complet
     # Pass the host explicitly, so an empty --host also overrides
     # VIDEO2AV1_HOST in the child.
     command = [sys.executable, str(Path(__file__).resolve()), "--host", host or "", clip]
-    result  = subprocess.run(command, cwd=workdir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    with subprocess.Popen(command, cwd=workdir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as proc:
+        try:
+            output, _ = proc.communicate()
+        except BaseException:
+            # SIGTERM lets the child run its finally blocks and stop its
+            # encoder stages before this process exits.
+            proc.terminate()
+            proc.wait()
+            raise
+    result = subprocess.CompletedProcess(command, proc.returncode, output)
     if result.returncode != 0:
         print("\n".join(result.stdout.splitlines()[-20:]), file=sys.stderr)
     return result
