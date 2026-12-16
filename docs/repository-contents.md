@@ -173,7 +173,7 @@ Transport settings such as a non-default port or identity file belong in `~/.ssh
 ## Coding agent skills
 
 Chezmoi deploys [dot_skills](../dot_skills) to `~/.skills`.
-It also creates the OpenCode link at `~/.config/opencode/skills`.
+On Linux, it also creates the OpenCode link at `~/.config/opencode/skills`.
 The installation guides describe the links for the other coding agents.
 This table lists only skills stored in this repository.
 

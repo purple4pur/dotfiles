@@ -188,15 +188,15 @@ Use that directory as the junction destination.
 ## 6. Optional: enable coding agent skills
 
 Chezmoi deploys the [bundled skills](../dot_skills) to `%USERPROFILE%\.skills`.
-It also creates the OpenCode link at `%USERPROFILE%\.config\opencode\skills`.
-Chezmoi needs Developer Mode or `SeCreateSymbolicLinkPrivilege` to create that link.
-Create a directory junction for the other coding agents you use:
+On Windows, chezmoi creates no skill links.
+A symbolic link needs Developer Mode or `SeCreateSymbolicLinkPrivilege`, and a junction needs neither.
+Create a directory junction for each coding agent you use:
 
 | Coding agent | Skill directory |
 | --- | --- |
 | Codex and Qwen Code | `%USERPROFILE%\.agents\skills` |
 | Claude Code | `%USERPROFILE%\.claude\skills` |
-| OpenCode | `%USERPROFILE%\.config\opencode\skills`, created by chezmoi |
+| OpenCode | `%USERPROFILE%\.config\opencode\skills` |
 
 Confirm that `%USERPROFILE%\.skills` exists before you create a junction.
 If a destination already points to that directory, skip its commands.
@@ -213,6 +213,10 @@ cmd /C mklink /J "$env:USERPROFILE\.agents\skills" "$env:USERPROFILE\.skills"
 # Claude Code
 New-Item -ItemType Directory -Path "$env:USERPROFILE\.claude" -Force | Out-Null
 cmd /C mklink /J "$env:USERPROFILE\.claude\skills" "$env:USERPROFILE\.skills"
+
+# OpenCode
+New-Item -ItemType Directory -Path "$env:USERPROFILE\.config\opencode" -Force | Out-Null
+cmd /C mklink /J "$env:USERPROFILE\.config\opencode\skills" "$env:USERPROFILE\.skills"
 ```
 
 Start a new session in your coding agent to load the skills.
@@ -267,6 +271,9 @@ Repeat the profile additions and junction setup on each new machine.
   A shell launched with `-NoProfile` does not load the profile.
 - **`mklink` reports an existing file:** inspect the destination.
   Skip a correct junction. Back up an existing configuration before you create a junction.
+- **`chezmoi apply` reports "A required privilege is not held by the client":**
+  your source copy is older than the Windows fix for the OpenCode link.
+  Run `chezmoi update`, then create the junctions in step 6.
 - **Editor settings are missing:** inspect the junction targets. In Neovim,
   `:echo stdpath('config')` shows the actual configuration directory.
   A custom `XDG_CONFIG_HOME` or `NVIM_APPNAME` can change that directory.
