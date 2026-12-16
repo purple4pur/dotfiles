@@ -9,6 +9,9 @@ With --host (or VIDEO2AV1_HOST), the script pipes the source to that ssh host
 and pipes the result back. The host needs FFmpeg with libsvtav1, nice, and
 key-based ssh auth. The remote pipe can shift container start times by one
 frame and add one audio priming frame.
+
+--self-test checks the output shape on short generated clips. --benchmark
+times full conversions of 15 s H.264 1080p@60 and 4k@30 clips.
 """
 
 # Python 3.11 parses the next statement. Older versions stop on it and print
@@ -61,6 +64,12 @@ ENCODE_ARGS = [
 
 REMOTE_CHECK  = "command -v ffmpeg >/dev/null 2>&1 && command -v nice >/dev/null 2>&1 && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libsvtav1"
 REPORT_LABELS = ("Source", "Video", "Changes", "Audio", "Encoder", "Input", "Output", "Saved", "Time")
+
+# Generated clips: small MPEG-4 clips for the self-test, H.264 for benchmarks.
+TEST_VIDEO_ARGS  = ["-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p"]
+BENCH_VIDEO_ARGS = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
+BENCH_SECONDS    = 15
+BENCH_CLIPS      = (("1080p60", "1920x1080", 60), ("4k30", "3840x2160", 30))
 
 
 class Failure(Exception):
@@ -373,14 +382,32 @@ def make_clip(
     path: Path,
     size: str,
     rate: int,
+    seconds: int = 1,
     audio: bool = False,
+    video_args: list[str] = TEST_VIDEO_ARGS,
 ) -> None:
-    command = [*FFMPEG, "-loglevel", "error", "-f", "lavfi", "-i", f"testsrc2=size={size}:rate={rate}:duration=1"]
+    command = [*FFMPEG, "-loglevel", "error", "-f", "lavfi", "-i", f"testsrc2=size={size}:rate={rate}:duration={seconds}"]
     if audio:
-        command += ["-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:a", "aac", "-shortest"]
-    command += ["-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p", str(path)]
+        command += ["-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}", "-c:a", "aac", "-shortest"]
+    command += [*video_args, str(path)]
     if subprocess.run(command).returncode != 0:
-        raise Failure(f"Self-test FAILED: could not generate {path.name}")
+        raise Failure(f"Error: Could not generate test clip {path.name}")
+
+
+def run_script(workdir: Path, host: str | None, clip: str) -> subprocess.CompletedProcess[str]:
+    """Convert clip inside workdir with this script and capture its output."""
+    # Pass the host explicitly, so an empty --host also overrides
+    # VIDEO2AV1_HOST in the child.
+    command = [sys.executable, str(Path(__file__).resolve()), "--host", host or "", clip]
+    result  = subprocess.run(command, cwd=workdir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    if result.returncode != 0:
+        print("\n".join(result.stdout.splitlines()[-20:]), file=sys.stderr)
+    return result
+
+
+def encoder_threads(log: str) -> int:
+    found = re.search(r"Level of Parallelism: (\d+)", log)
+    return int(found[1]) if found else 0
 
 
 def expect(condition: bool, message: str) -> None:
@@ -391,7 +418,6 @@ def expect(condition: bool, message: str) -> None:
 def self_test(host: str | None) -> None:
     """Encode generated clips with this script and check the output shape."""
     require("ffmpeg", "ffprobe", "nice", *(["ssh"] if host else []))
-    script = Path(__file__).resolve()
 
     with tempfile.TemporaryDirectory(prefix="video2av1_test.") as tmp_name:
         tmp = Path(tmp_name)
@@ -402,21 +428,16 @@ def self_test(host: str | None) -> None:
 
         threads = 0
         for clip in ("input", "portrait", "fast"):
-            # Pass the host explicitly, so an empty --host also overrides
-            # VIDEO2AV1_HOST in the child.
-            result = subprocess.run([sys.executable, str(script), "--host", host or "", f"{clip}.mp4"], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+            result = run_script(tmp, host, f"{clip}.mp4")
             log    = result.stdout
-            if result.returncode != 0:
-                print("\n".join(log.splitlines()[-20:]), file=sys.stderr)
             expect(result.returncode == 0, f"{clip} conversion failed")
             expect("Error parsing option" not in log, f"bad encoder option in {clip}")
             expect(not host or f"Host: {host} (pipe over ssh)" in log, "remote encode path did not run")
 
             # The thread count depends on the encoder and CPU affinity, so
             # any positive count passes.
-            found = re.search(r"Level of Parallelism: (\d+)", log)
-            expect(found is not None and int(found[1]) >= 1, "encoder did not report a thread count")
-            threads = threads or int(found[1])
+            expect(encoder_threads(log) >= 1, "encoder did not report a thread count")
+            threads = threads or encoder_threads(log)
 
         output = tmp / OUTPUT_DIR / "input.av1.mp4"
         expect(output.is_file(), "output missing")
@@ -440,6 +461,61 @@ def self_test(host: str | None) -> None:
     print(f"Self-test OK: 1440x810, {threads} threads, audio kept, report checked, portrait and 60 fps capped{suffix}")
 
 
+def print_table(header: list[str], rows: list[list[str]]) -> None:
+    """Print rows with the first column left-aligned and the rest right-aligned."""
+    widths = [max(len(row[index]) for row in [header, *rows]) for index in range(len(header))]
+    for row in [header, *rows]:
+        cells = [row[0].ljust(widths[0]), *(cell.rjust(width) for cell, width in zip(row[1:], widths[1:]))]
+        print("  ".join(cells))
+
+
+def benchmark(host: str | None) -> None:
+    """Time full conversions of generated 15 s H.264 clips with AAC audio.
+
+    Each time covers the whole run of this script: probe, encode, any ssh
+    transfer, publish, and report. Clip generation stays outside the timing.
+    """
+    require("ffmpeg", "ffprobe", "nice", *(["ssh"] if host else []))
+    where = f"host {host} (pipe over ssh)" if host else "local, nice 19"
+
+    with tempfile.TemporaryDirectory(prefix="video2av1_bench.") as tmp_name:
+        tmp = Path(tmp_name)
+        print(f"Benchmark: generating {BENCH_SECONDS} s H.264 clips...")
+        for name, size, rate in BENCH_CLIPS:
+            make_clip(tmp / f"{name}.mp4", size, rate, seconds=BENCH_SECONDS, audio=True, video_args=BENCH_VIDEO_ARGS)
+
+        print(f"Benchmark: libsvtav1 preset {PRESET}, CRF {CRF} | {where}")
+        rows = []
+        for name, size, rate in BENCH_CLIPS:
+            print(f"Benchmark: encoding {name} ({size} @ {rate} fps)...")
+            started = time.monotonic()
+            result  = run_script(tmp, host, f"{name}.mp4")
+            elapsed = time.monotonic() - started
+            if result.returncode != 0:
+                raise Failure(f"Error: Benchmark conversion of {name} failed")
+
+            output = tmp / OUTPUT_DIR / f"{name}.av1.mp4"
+            media  = probe(output)
+            if media is None or media.duration is None:
+                raise Failure(f"Error: Benchmark output of {name} is unreadable")
+            # Output frames per wall-clock second, after the 30 fps cap.
+            frames   = media.duration * fps_value(media.fps)
+            out_size = output.stat().st_size
+            rows.append([
+                name,
+                f"{media.width}x{media.height}@{format_fps(media.fps)}",
+                f"{elapsed:.1f}s",
+                f"{BENCH_SECONDS / elapsed:.2f}x",
+                f"{frames / elapsed:.1f}",
+                format_size(out_size),
+                f"{out_size * 8 / media.duration / 1_000_000:.2f} Mb/s",
+                str(encoder_threads(result.stdout) or "?"),
+            ])
+
+    print()
+    print_table(["Clip", "Output", "Time", "Speed", "Enc fps", "Size", "Bitrate", "Threads"], rows)
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Convert a video inside the current directory to AV1 under video2av1_output/.",
@@ -449,6 +525,7 @@ def parse_args() -> argparse.Namespace:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("file", nargs="?", help="video file inside the current directory")
     mode.add_argument("--self-test", action="store_true", help="encode generated clips and check the output shape")
+    mode.add_argument("--benchmark", action="store_true", help=f"time conversions of {BENCH_SECONDS} s H.264 1080p@60 and 4k@30 clips")
     return parser.parse_args()
 
 
@@ -463,6 +540,8 @@ def main() -> int:
     try:
         if args.self_test:
             self_test(host)
+        elif args.benchmark:
+            benchmark(host)
         else:
             convert(args.file, host)
     except Failure as exc:
