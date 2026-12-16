@@ -184,7 +184,7 @@ def build_report(
     target: Path,
     before: Media,
     after: Media,
-    elapsed: int,
+    elapsed: float,
     host: str | None,
 ) -> str:
     """Describe the conversion recipe and container-average bitrates.
@@ -360,7 +360,7 @@ def convert(name: str, host: str | None) -> None:
             part.unlink(missing_ok=True)
 
     # A successful run produces both the video and its report.
-    elapsed = int(time.monotonic() - started)
+    elapsed = time.monotonic() - started
     try:
         after = probe(target)
         if after is None:
