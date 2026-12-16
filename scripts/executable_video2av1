@@ -313,6 +313,10 @@ def convert(name: str, host: str | None) -> None:
     before = probe(source_abs)
     if before is None:
         raise Failure(f"Error: No video stream found in {q(name)}")
+    # The report needs the source duration and dimensions, so check them
+    # before the encode.
+    if before.duration is None or min(before.width, before.height) <= 0:
+        raise Failure(f"Error: Could not read the duration or dimensions of {q(name)}")
 
     # Drop the last extension only. Dotfiles and extensionless names stay whole.
     stem   = source_rel.name.rpartition(".")[0] or source_rel.name
