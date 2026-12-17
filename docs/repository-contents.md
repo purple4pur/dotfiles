@@ -158,7 +158,7 @@ The Neovim launchers accept a symbolic link named `nvim`.
 With `-g`, piped input waits for EOF before the terminal opens.
 The launcher loads that input into a read-only buffer.
 
-`video2av1` keeps the first video stream and the first audio stream.
+`video2av1` keeps the first video stream and the first audio stream. It skips cover art, so an audio file with cover art has no video stream.
 The output fits within 1440 by 810 pixels, or 810 by 1440 pixels for portrait video, at up to 30 fps.
 The script writes `video2av1_output/<input-dir>/<input-stem>.av1.mp4` and a companion `.av1.mp4.report.txt` file.
 The stem drops the last extension only, so `clip.mov` and `clip.mp4` in one directory share one output name.

@@ -51,8 +51,9 @@ VIDEO_FILTER = (
     r":force_original_aspect_ratio=decrease:force_divisible_by=2"
 )
 
-# Keep the first video stream and the optional first audio stream.
-FIRST_STREAMS = ["-map", "0:v:0", "-map", "0:a:0?"]
+# Keep the first video stream and the optional first audio stream. "V"
+# selects real video only, so cover art stays out.
+FIRST_STREAMS = ["-map", "0:V:0", "-map", "0:a:0?"]
 
 # Local and remote encodes share these arguments, so the two modes match.
 ENCODE_ARGS = [
@@ -116,15 +117,16 @@ def positive_float(value: object) -> float | None:
 
 def probe(path: Path) -> Media | None:
     """Read stream facts with one ffprobe call. Return None without video."""
-    entries = "format=duration:stream=codec_type,codec_name,width,height,r_frame_rate"
+    entries = "format=duration:stream=codec_type,codec_name,width,height,r_frame_rate:stream_disposition=attached_pic"
     result  = subprocess.run(["ffprobe", "-v", "error", "-show_entries", entries, "-of", "json", str(path)], stdout=subprocess.PIPE, text=True)
     if result.returncode != 0:
         raise Failure(f"Error: Could not read {q(path)} as a video")
 
-    # ffprobe lists streams in file order, so the first match is v:0 or a:0.
+    # ffprobe lists streams in file order, so the first match is V:0 or a:0.
+    # Cover art is a video stream with the attached_pic disposition.
     data    = json.loads(result.stdout or "{}")
     streams = data.get("streams", [])
-    video   = next((s for s in streams if s.get("codec_type") == "video"), None)
+    video   = next((s for s in streams if s.get("codec_type") == "video" and not s.get("disposition", {}).get("attached_pic")), None)
     audio   = next((s for s in streams if s.get("codec_type") == "audio"), {})
     if video is None:
         return None
