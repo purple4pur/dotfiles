@@ -4,6 +4,8 @@
 Video: SVT-AV1 preset 10, CRF 34, 8-bit, long side <= 1440, short side <= 810,
 fps <= 30. Audio: the first audio stream becomes AAC 128k. Other streams drop.
 The local encode runs at nice 19 with the encoder default thread count.
+A terminal shows one progress bar with ETA. Captured output gets one progress
+line at each 10% step and the full encoder log.
 
 With --host (or VIDEO2AV1_HOST), the script pipes the source to that ssh host
 and pipes the result back. The host needs FFmpeg with libsvtav1, nice, and
@@ -34,6 +36,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import IO
 
 PRESET     = 10
 CRF        = 34
@@ -70,6 +73,16 @@ ENCODE_ARGS = [
 REMOTE_CHECK  = "command -v ffmpeg >/dev/null 2>&1 && command -v nice >/dev/null 2>&1 && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libsvtav1"
 REPORT_LABELS = ("Source", "Video", "Changes", "Audio", "Encoder", "Input", "Output", "Saved", "Time")
 
+# The encode writes "key=value" progress blocks to stderr, and each block ends
+# with "progress=continue" or "progress=end". A terminal gets warnings only,
+# so the bar stays readable. SVT-AV1 logs outside FFmpeg, so SVT_LOG=2 sets
+# its warning level. Captured output keeps the info log, which holds the
+# SVT-AV1 level of parallelism for the self-test and benchmark.
+INTERACTIVE   = sys.stderr.isatty()
+PROGRESS_KEY  = re.compile(r"[a-z][a-z0-9_]*")
+PROGRESS_ARGS = ["-nostats", "-progress", "pipe:2", "-loglevel", "warning" if INTERACTIVE else "info"]
+ENCODE_PREFIX = ["env", "SVT_LOG=2", *NICE] if INTERACTIVE else NICE
+
 # Generated clips: small MPEG-4 clips for the self-test, H.264 for benchmarks.
 TEST_VIDEO_ARGS  = ["-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p"]
 BENCH_VIDEO_ARGS = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
@@ -83,6 +96,99 @@ class Failure(Exception):
     def __init__(self, message: str, code: int = 1) -> None:
         super().__init__(message)
         self.code = code
+
+
+class Progress:
+    """Show ffmpeg -progress blocks as one status line on stderr.
+
+    A terminal gets one bar that redraws in place, for example:
+    " 42.3% [#####-------] 1:23/3:20  45.0 fps  1.52x  ETA 1m 10s".
+    Captured output gets one plain line at each 10% step, so logs stay short.
+    Other stderr lines pass through above the bar.
+    """
+
+    def __init__(self, duration: float) -> None:
+        self.duration = duration
+        self.started  = time.monotonic()
+        self.fields: dict[str, str] = {}
+        self.position = 0.0
+        self.drawn    = False
+        self.step     = -1
+
+    def feed(self, line: str) -> None:
+        key, sep, value = line.rstrip("\r\n").partition("=")
+        if sep and PROGRESS_KEY.fullmatch(key):
+            self.fields[key] = value.strip()
+            # The "progress" key closes a block, so all fields are current.
+            if key == "progress":
+                self.show()
+            return
+        self.clear()
+        sys.stderr.write(line if line.endswith("\n") else f"{line}\n")
+        sys.stderr.flush()
+
+    def show(self) -> None:
+        # out_time_us is "N/A" or negative before the first frame. Audio can
+        # lead the encoder lookahead, so keep the largest position seen.
+        out_us        = self.fields.get("out_time_us", "")
+        self.position = max(self.position, int(out_us) / 1_000_000 if out_us.isdigit() else 0.0)
+        position      = self.position
+        fraction      = 1.0 if self.fields.get("progress") == "end" else min(position / self.duration, 1.0) if self.duration > 0 else 0.0
+        elapsed       = time.monotonic() - self.started
+        frame         = self.fields.get("frame", "")
+        speed         = self.fields.get("speed", "N/A")
+
+        # Wall-clock rates stay valid when ffmpeg reports fps=0.00 at the end.
+        parts = [f"{format_clock(position)}/{format_clock(self.duration)}"]
+        if frame.isdigit() and elapsed > 0:
+            parts.append(f"{int(frame) / elapsed:.1f} fps")
+        if speed != "N/A":
+            parts.append(speed)
+        if 0 < fraction < 1:
+            parts.append(f"ETA {format_duration(elapsed * (1 - fraction) / fraction)}")
+        percent = f"{fraction * 100:5.1f}%"
+        detail  = "  ".join(parts)
+
+        if not INTERACTIVE:
+            step = int(fraction * 10)
+            if step > self.step:
+                self.step = step
+                print(f"Progress: {percent.strip()} {detail}", file=sys.stderr, flush=True)
+            return
+
+        # Reserve room for the longest detail text, so the bar keeps one width,
+        # and drop the bar on a narrow terminal. The bar draws on stderr, so
+        # stderr sets the width. The last column stays free to avoid a wrap.
+        try:
+            columns = os.get_terminal_size(sys.stderr.fileno()).columns - 1
+        except OSError:
+            columns = 79
+        width = min(40, columns - len(percent) - 52)
+        bar   = ""
+        if width >= 10:
+            filled = round(fraction * width)
+            bar    = f" [{'#' * filled}{'-' * (width - filled)}]"
+        text = f"{percent}{bar} {detail}"[:columns]
+        sys.stderr.write(f"\r{text}\x1b[K")
+        sys.stderr.flush()
+        self.drawn = True
+
+    def clear(self) -> None:
+        if self.drawn:
+            sys.stderr.write("\r\x1b[K")
+            self.drawn = False
+
+    def close(self) -> None:
+        """Keep the last bar on screen and move the cursor below it."""
+        if self.drawn:
+            sys.stderr.write("\n")
+            sys.stderr.flush()
+            self.drawn = False
+
+    def follow(self, stream: IO[bytes]) -> None:
+        """Read stream until end of input. Show progress and pass logs through."""
+        for raw in stream:
+            self.feed(raw.decode(errors="replace"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,6 +291,13 @@ def format_duration(seconds: float) -> str:
     return f"{second}s"
 
 
+def format_clock(seconds: float) -> str:
+    """Format media time, for example 83 -> "1:23" and 3723 -> "1:02:03"."""
+    hours, rest     = divmod(int(seconds), 3600)
+    minutes, second = divmod(rest, 60)
+    return f"{hours}:{minutes:02}:{second:02}" if hours else f"{minutes}:{second:02}"
+
+
 def build_report(
     source: Path,
     target: Path,
@@ -238,43 +351,64 @@ def build_report(
     ])
 
 
-def encode_local(source: Path, part: Path) -> None:
-    code = subprocess.run([*NICE, *FFMPEG, "-i", str(source), *ENCODE_ARGS, "-movflags", "faststart", "-y", str(part)]).returncode
+def encode_local(source: Path, part: Path, duration: float) -> None:
+    command  = [*ENCODE_PREFIX, *FFMPEG, *PROGRESS_ARGS, "-i", str(source), *ENCODE_ARGS, "-movflags", "faststart", "-y", str(part)]
+    progress = Progress(duration)
+    proc     = subprocess.Popen(command, stderr=subprocess.PIPE)
+    try:
+        progress.follow(proc.stderr)
+        code = proc.wait()
+    finally:
+        progress.close()
+        # Stop the encoder after an interrupt.
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait()
     if code != 0:
         raise Failure(f"Error: ffmpeg failed with exit code {code}")
 
 
-def encode_remote(source: Path, part: Path, host: str, acodec: str | None) -> None:
+def encode_remote(
+    source: Path,
+    part: Path,
+    host: str,
+    before: Media,
+) -> None:
     """Run the encode on host through a three-stage pipe.
 
     A pipe has no seek, so the local stage remuxes the input to Matroska and
     the last stage remuxes the result to a faststart MP4. The transport copies
     the video. It copies audio in MKV_COPY_AUDIO and carries other audio as
     FLAC, which Matroska tags for every source audio codec. A copy keeps the
-    upload near the source bitrate.
+    upload near the source bitrate. The ssh stderr carries the remote
+    progress blocks.
     """
-    transport_audio = "copy" if acodec in MKV_COPY_AUDIO else "flac"
-    remote_cmd      = shlex.join([*NICE, *FFMPEG, "-i", "pipe:0", *ENCODE_ARGS, "-f", "matroska", "pipe:1"])
+    transport_audio = "copy" if before.acodec in MKV_COPY_AUDIO else "flac"
+    remote_cmd      = shlex.join([*ENCODE_PREFIX, *FFMPEG, *PROGRESS_ARGS, "-i", "pipe:0", *ENCODE_ARGS, "-f", "matroska", "pipe:1"])
     stages          = [
         ("local demux", [*NICE, *FFMPEG, "-loglevel", "error", "-i", str(source), *FIRST_STREAMS, "-c:v", "copy", "-c:a", transport_audio, "-f", "matroska", "pipe:1"]),
         ("remote encode", ["ssh", *SSH_OPTS, "--", host, remote_cmd]),
         ("local mux", [*NICE, *FFMPEG, "-loglevel", "error", "-i", "pipe:0", *FIRST_STREAMS, "-c", "copy", "-movflags", "faststart", "-f", "mp4", "-y", str(part)]),
     ]
 
+    progress = Progress(before.duration or 0.0)
     procs: list[subprocess.Popen[bytes]] = []
     try:
         upstream = None
-        for index, (_, command) in enumerate(stages):
+        for index, (name, command) in enumerate(stages):
             last = index == len(stages) - 1
-            proc = subprocess.Popen(command, stdin=upstream, stdout=None if last else subprocess.PIPE)
+            proc = subprocess.Popen(command, stdin=upstream, stdout=None if last else subprocess.PIPE, stderr=subprocess.PIPE if name == "remote encode" else None)
             # Close the parent copy so each stage sees end of input when the
             # previous stage exits.
             if upstream is not None:
                 upstream.close()
             upstream = proc.stdout
             procs.append(proc)
+        # The ssh stderr ends when the remote encode exits.
+        progress.follow(procs[1].stderr)
         codes = [proc.wait() for proc in procs]
     finally:
+        progress.close()
         # Stop stages that still run after an interrupt or a setup error.
         for proc in procs:
             if proc.poll() is None:
@@ -350,9 +484,9 @@ def convert(name: str, host: str | None) -> None:
     keep_part = False
     try:
         if host:
-            encode_remote(source_abs, part, host, before.acodec)
+            encode_remote(source_abs, part, host, before)
         else:
-            encode_local(source_abs, part)
+            encode_local(source_abs, part, before.duration)
         try:
             moved = publish(part, target)
         except OSError as exc:
