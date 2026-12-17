@@ -105,6 +105,8 @@ class Progress:
     " 42.3% [#####-------] 1:23/3:20  45.0 fps  1.52x  ETA 1m 10s".
     Captured output gets one plain line at each 10% step, so logs stay short.
     Other stderr lines pass through above the bar.
+    The duration is the positive source length in seconds. convert() checks
+    it before an encode starts.
     """
 
     def __init__(self, duration: float) -> None:
@@ -133,7 +135,7 @@ class Progress:
         out_us        = self.fields.get("out_time_us", "")
         self.position = max(self.position, int(out_us) / 1_000_000 if out_us.isdigit() else 0.0)
         position      = self.position
-        fraction      = 1.0 if self.fields.get("progress") == "end" else min(position / self.duration, 1.0) if self.duration > 0 else 0.0
+        fraction      = 1.0 if self.fields.get("progress") == "end" else min(position / self.duration, 1.0)
         elapsed       = time.monotonic() - self.started
         frame         = self.fields.get("frame", "")
         speed         = self.fields.get("speed", "N/A")
@@ -382,7 +384,8 @@ def encode_remote(
     source: Path,
     part: Path,
     host: str,
-    before: Media,
+    acodec: str | None,
+    duration: float,
 ) -> None:
     """Run the encode on host through a three-stage pipe.
 
@@ -393,7 +396,7 @@ def encode_remote(
     upload near the source bitrate. The ssh stderr carries the remote
     progress blocks.
     """
-    transport_audio = "copy" if before.acodec in MKV_COPY_AUDIO else "flac"
+    transport_audio = "copy" if acodec in MKV_COPY_AUDIO else "flac"
     remote_cmd      = shlex.join([*ENCODE_PREFIX, *FFMPEG, *PROGRESS_ARGS, "-i", "pipe:0", *ENCODE_ARGS, "-f", "matroska", "pipe:1"])
     stages          = [
         ("local demux", [*NICE, *FFMPEG, "-loglevel", "error", "-i", str(source), *FIRST_STREAMS, "-c:v", "copy", "-c:a", transport_audio, "-f", "matroska", "pipe:1"]),
@@ -401,7 +404,7 @@ def encode_remote(
         ("local mux", [*NICE, *FFMPEG, "-loglevel", "error", "-i", "pipe:0", *FIRST_STREAMS, "-c", "copy", "-movflags", "faststart", "-f", "mp4", "-y", str(part)]),
     ]
 
-    progress = Progress(before.duration or 0.0)
+    progress = Progress(duration)
     procs: list[subprocess.Popen[bytes]] = []
     try:
         upstream = None
@@ -494,7 +497,7 @@ def convert(name: str, host: str | None) -> None:
     keep_part = False
     try:
         if host:
-            encode_remote(source_abs, part, host, before)
+            encode_remote(source_abs, part, host, before.acodec, before.duration)
         else:
             encode_local(source_abs, part, before.duration)
         try:
