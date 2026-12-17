@@ -393,8 +393,9 @@ def encode_remote(
     the last stage remuxes the result to a faststart MP4. The transport copies
     the video. It copies audio in MKV_COPY_AUDIO and carries other audio as
     FLAC, which Matroska tags for every source audio codec. A copy keeps the
-    upload near the source bitrate. The ssh stderr carries the remote
-    progress blocks.
+    upload near the source bitrate. All stages share one stderr pipe. The
+    ssh stderr carries the remote progress blocks, and local stage errors
+    show above the bar.
     """
     transport_audio = "copy" if acodec in MKV_COPY_AUDIO else "flac"
     remote_cmd      = shlex.join([*ENCODE_PREFIX, *FFMPEG, *PROGRESS_ARGS, "-i", "pipe:0", *ENCODE_ARGS, "-f", "matroska", "pipe:1"])
@@ -406,19 +407,25 @@ def encode_remote(
 
     progress = Progress(duration)
     procs: list[subprocess.Popen[bytes]] = []
+    log_read, log_write = os.pipe()
     try:
-        upstream = None
-        for index, (name, command) in enumerate(stages):
-            last = index == len(stages) - 1
-            proc = subprocess.Popen(command, stdin=upstream, stdout=None if last else subprocess.PIPE, stderr=subprocess.PIPE if name == "remote encode" else None)
-            # Close the parent copy so each stage sees end of input when the
-            # previous stage exits.
-            if upstream is not None:
-                upstream.close()
-            upstream = proc.stdout
-            procs.append(proc)
-        # The ssh stderr ends when the remote encode exits.
-        progress.follow(procs[1].stderr)
+        with open(log_read, "rb") as log:
+            try:
+                upstream = None
+                for index, (_, command) in enumerate(stages):
+                    last = index == len(stages) - 1
+                    proc = subprocess.Popen(command, stdin=upstream, stdout=None if last else subprocess.PIPE, stderr=log_write)
+                    # Close the parent copy so each stage sees end of input
+                    # when the previous stage exits.
+                    if upstream is not None:
+                        upstream.close()
+                    upstream = proc.stdout
+                    procs.append(proc)
+            finally:
+                # Close the parent write end, so the log ends when all stages
+                # exit.
+                os.close(log_write)
+            progress.follow(log)
         codes = [proc.wait() for proc in procs]
     finally:
         progress.close()
