@@ -55,6 +55,10 @@ VIDEO_FILTER = (
 # selects real video only, so cover art stays out.
 FIRST_STREAMS = ["-map", "0:V:0", "-map", "0:a:0?"]
 
+# Matroska stores these audio codecs as they are, so the remote pipe copies
+# them. The pipe sends other audio codecs as FLAC.
+MKV_COPY_AUDIO = {"aac", "ac3", "alac", "dts", "eac3", "flac", "mp3", "opus", "pcm_s16le", "pcm_s24le", "truehd", "vorbis"}
+
 # Local and remote encodes share these arguments, so the two modes match.
 ENCODE_ARGS = [
     *FIRST_STREAMS,
@@ -240,17 +244,19 @@ def encode_local(source: Path, part: Path) -> None:
         raise Failure(f"Error: ffmpeg failed with exit code {code}")
 
 
-def encode_remote(source: Path, part: Path, host: str) -> None:
+def encode_remote(source: Path, part: Path, host: str, acodec: str | None) -> None:
     """Run the encode on host through a three-stage pipe.
 
     A pipe has no seek, so the local stage remuxes the input to Matroska and
     the last stage remuxes the result to a faststart MP4. The transport copies
-    the video and carries the audio as FLAC, which Matroska tags for every
-    source audio codec.
+    the video. It copies audio in MKV_COPY_AUDIO and carries other audio as
+    FLAC, which Matroska tags for every source audio codec. A copy keeps the
+    upload near the source bitrate.
     """
-    remote_cmd = shlex.join([*NICE, *FFMPEG, "-i", "pipe:0", *ENCODE_ARGS, "-f", "matroska", "pipe:1"])
-    stages     = [
-        ("local demux", [*NICE, *FFMPEG, "-loglevel", "error", "-i", str(source), *FIRST_STREAMS, "-c:v", "copy", "-c:a", "flac", "-f", "matroska", "pipe:1"]),
+    transport_audio = "copy" if acodec in MKV_COPY_AUDIO else "flac"
+    remote_cmd      = shlex.join([*NICE, *FFMPEG, "-i", "pipe:0", *ENCODE_ARGS, "-f", "matroska", "pipe:1"])
+    stages          = [
+        ("local demux", [*NICE, *FFMPEG, "-loglevel", "error", "-i", str(source), *FIRST_STREAMS, "-c:v", "copy", "-c:a", transport_audio, "-f", "matroska", "pipe:1"]),
         ("remote encode", ["ssh", *SSH_OPTS, "--", host, remote_cmd]),
         ("local mux", [*NICE, *FFMPEG, "-loglevel", "error", "-i", "pipe:0", *FIRST_STREAMS, "-c", "copy", "-movflags", "faststart", "-f", "mp4", "-y", str(part)]),
     ]
@@ -344,7 +350,7 @@ def convert(name: str, host: str | None) -> None:
     keep_part = False
     try:
         if host:
-            encode_remote(source_abs, part, host)
+            encode_remote(source_abs, part, host, before.acodec)
         else:
             encode_local(source_abs, part)
         try:
