@@ -139,36 +139,43 @@ class Progress:
         speed         = self.fields.get("speed", "N/A")
 
         # Wall-clock rates stay valid when ffmpeg reports fps=0.00 at the end.
-        parts = [f"{format_clock(position)}/{format_clock(self.duration)}"]
-        if frame.isdigit() and elapsed > 0:
-            parts.append(f"{int(frame) / elapsed:.1f} fps")
-        if speed != "N/A":
-            parts.append(speed)
-        if 0 < fraction < 1:
-            parts.append(f"ETA {format_duration(elapsed * (1 - fraction) / fraction)}")
         percent = f"{fraction * 100:5.1f}%"
-        detail  = "  ".join(parts)
+        clock   = f"{format_clock(position)}/{format_clock(self.duration)}"
+        rate    = f"{int(frame) / elapsed:.1f} fps" if frame.isdigit() and elapsed > 0 else ""
+        ratio   = "" if speed == "N/A" else speed
+        eta     = f"ETA {format_duration(elapsed * (1 - fraction) / fraction)}" if 0 < fraction < 1 else ""
+
+        # The widest layout comes first. Each next layout drops one field in
+        # the order fps, speed, media time, so percent and ETA stay visible.
+        layouts = [[clock, rate, ratio, eta], [clock, ratio, eta], [clock, eta], [eta]]
+        details = ["  ".join(part for part in layout if part) for layout in layouts]
 
         if not INTERACTIVE:
             step = int(fraction * 10)
             if step > self.step:
                 self.step = step
-                print(f"Progress: {percent.strip()} {detail}", file=sys.stderr, flush=True)
+                print(f"Progress: {percent.strip()} {details[0]}".rstrip(), file=sys.stderr, flush=True)
             return
 
-        # Reserve room for the longest detail text, so the bar keeps one width,
-        # and drop the bar on a narrow terminal. The bar draws on stderr, so
-        # stderr sets the width. The last column stays free to avoid a wrap.
+        # The bar draws on stderr, so stderr sets the width. Some terminals
+        # report 0 columns, which means an unknown width. The last column
+        # stays free to avoid a wrap.
         try:
             columns = os.get_terminal_size(sys.stderr.fileno()).columns - 1
         except OSError:
+            columns = 0
+        if columns <= 0:
             columns = 79
+        detail = next((text for text in details if len(percent) + 1 + len(text) <= columns), details[-1])
+
+        # Reserve room for the longest full detail text, so the bar keeps one
+        # width. The bar shows only beside the full layout.
         width = min(40, columns - len(percent) - 52)
         bar   = ""
-        if width >= 10:
+        if width >= 10 and detail == details[0]:
             filled = round(fraction * width)
             bar    = f" [{'#' * filled}{'-' * (width - filled)}]"
-        text = f"{percent}{bar} {detail}"[:columns]
+        text = f"{percent}{bar} {detail}".rstrip()[:columns]
         sys.stderr.write(f"\r{text}\x1b[K")
         sys.stderr.flush()
         self.drawn = True
