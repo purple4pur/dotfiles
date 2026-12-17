@@ -416,7 +416,12 @@ def run_script(workdir: Path, host: str | None, clip: str) -> subprocess.Complet
     return result
 
 
-def encoder_threads(log: str) -> int:
+def encoder_lp(log: str) -> int:
+    """Return the SVT-AV1 level of parallelism from the log, or 0 if absent.
+
+    The value is for information only. SVT_LOG and the SVT-AV1 version
+    control whether the log contains this line.
+    """
     found = re.search(r"Level of Parallelism: (\d+)", log)
     return int(found[1]) if found else 0
 
@@ -435,7 +440,7 @@ def self_test(host: str | None) -> None:
         make_clip(tmp / "portrait.mp4", "1080x1920", 30)
         make_clip(tmp / "fast.mp4", "1920x1080", 60)
 
-        threads = 0
+        lp = 0
         for clip in ("input", "portrait", "fast"):
             result = run_script(tmp, host, f"{clip}.mp4")
             log    = result.stdout
@@ -443,10 +448,7 @@ def self_test(host: str | None) -> None:
             expect("Error parsing option" not in log, f"bad encoder option in {clip}")
             expect(not host or f"Host: {host} (pipe over ssh)" in log, "remote encode path did not run")
 
-            # The thread count depends on the encoder and CPU affinity, so
-            # any positive count passes.
-            expect(encoder_threads(log) >= 1, "encoder did not report a thread count")
-            threads = threads or encoder_threads(log)
+            lp = lp or encoder_lp(log)
 
         output = tmp / OUTPUT_DIR / "input.av1.mp4"
         expect(output.is_file(), "output missing")
@@ -469,7 +471,7 @@ def self_test(host: str | None) -> None:
         expect(fast is not None and fast.fps == "30/1", f"60 fps input got {fast and fast.fps}, expected 30/1")
 
     suffix = f", on {host}" if host else ""
-    print(f"Self-test OK: 1440x810, {threads} threads, audio kept, report checked, portrait and 60 fps capped{suffix}")
+    print(f"Self-test OK: 1440x810, lp {lp or '?'}, audio kept, report checked, portrait and 60 fps capped{suffix}")
 
 
 def print_table(header: list[str], rows: list[list[str]]) -> None:
@@ -519,11 +521,11 @@ def benchmark(host: str | None) -> None:
                 f"{frames / elapsed:.1f}",
                 format_size(out_size),
                 f"{out_size * 8 / media.duration / 1_000_000:.2f} Mb/s",
-                str(encoder_threads(result.stdout) or "?"),
+                str(encoder_lp(result.stdout) or "?"),
             ])
 
     print()
-    print_table(["Clip", "Output", "Time", "Speed", "Enc fps", "Size", "Bitrate", "Threads"], rows)
+    print_table(["Clip", "Output", "Time", "Speed", "Enc fps", "Size", "Bitrate", "LP"], rows)
 
 
 def parse_args() -> argparse.Namespace:
