@@ -51,8 +51,13 @@ VIDEO_FILTER = (
     r":force_original_aspect_ratio=decrease:force_divisible_by=2"
 )
 
-# Keep the first video stream and the optional first audio stream.
-FIRST_STREAMS = ["-map", "0:v:0", "-map", "0:a:0?"]
+# Keep the first video stream and the optional first audio stream. "V"
+# selects real video only, so cover art stays out.
+FIRST_STREAMS = ["-map", "0:V:0", "-map", "0:a:0?"]
+
+# Matroska stores these audio codecs as they are, so the remote pipe copies
+# them. The pipe sends other audio codecs as FLAC.
+MKV_COPY_AUDIO = {"aac", "ac3", "alac", "dts", "eac3", "flac", "mp3", "opus", "pcm_s16le", "pcm_s24le", "truehd", "vorbis"}
 
 # Local and remote encodes share these arguments, so the two modes match.
 ENCODE_ARGS = [
@@ -116,15 +121,16 @@ def positive_float(value: object) -> float | None:
 
 def probe(path: Path) -> Media | None:
     """Read stream facts with one ffprobe call. Return None without video."""
-    entries = "format=duration:stream=codec_type,codec_name,width,height,r_frame_rate"
+    entries = "format=duration:stream=codec_type,codec_name,width,height,r_frame_rate:stream_disposition=attached_pic"
     result  = subprocess.run(["ffprobe", "-v", "error", "-show_entries", entries, "-of", "json", str(path)], stdout=subprocess.PIPE, text=True)
     if result.returncode != 0:
         raise Failure(f"Error: Could not read {q(path)} as a video")
 
-    # ffprobe lists streams in file order, so the first match is v:0 or a:0.
+    # ffprobe lists streams in file order, so the first match is V:0 or a:0.
+    # Cover art is a video stream with the attached_pic disposition.
     data    = json.loads(result.stdout or "{}")
     streams = data.get("streams", [])
-    video   = next((s for s in streams if s.get("codec_type") == "video"), None)
+    video   = next((s for s in streams if s.get("codec_type") == "video" and not s.get("disposition", {}).get("attached_pic")), None)
     audio   = next((s for s in streams if s.get("codec_type") == "audio"), {})
     if video is None:
         return None
@@ -184,7 +190,7 @@ def build_report(
     target: Path,
     before: Media,
     after: Media,
-    elapsed: int,
+    elapsed: float,
     host: str | None,
 ) -> str:
     """Describe the conversion recipe and container-average bitrates.
@@ -238,17 +244,19 @@ def encode_local(source: Path, part: Path) -> None:
         raise Failure(f"Error: ffmpeg failed with exit code {code}")
 
 
-def encode_remote(source: Path, part: Path, host: str) -> None:
+def encode_remote(source: Path, part: Path, host: str, acodec: str | None) -> None:
     """Run the encode on host through a three-stage pipe.
 
     A pipe has no seek, so the local stage remuxes the input to Matroska and
     the last stage remuxes the result to a faststart MP4. The transport copies
-    the video and carries the audio as FLAC, which Matroska tags for every
-    source audio codec.
+    the video. It copies audio in MKV_COPY_AUDIO and carries other audio as
+    FLAC, which Matroska tags for every source audio codec. A copy keeps the
+    upload near the source bitrate.
     """
-    remote_cmd = shlex.join([*NICE, *FFMPEG, "-i", "pipe:0", *ENCODE_ARGS, "-f", "matroska", "pipe:1"])
-    stages     = [
-        ("local demux", [*NICE, *FFMPEG, "-loglevel", "error", "-i", str(source), *FIRST_STREAMS, "-c:v", "copy", "-c:a", "flac", "-f", "matroska", "pipe:1"]),
+    transport_audio = "copy" if acodec in MKV_COPY_AUDIO else "flac"
+    remote_cmd      = shlex.join([*NICE, *FFMPEG, "-i", "pipe:0", *ENCODE_ARGS, "-f", "matroska", "pipe:1"])
+    stages          = [
+        ("local demux", [*NICE, *FFMPEG, "-loglevel", "error", "-i", str(source), *FIRST_STREAMS, "-c:v", "copy", "-c:a", transport_audio, "-f", "matroska", "pipe:1"]),
         ("remote encode", ["ssh", *SSH_OPTS, "--", host, remote_cmd]),
         ("local mux", [*NICE, *FFMPEG, "-loglevel", "error", "-i", "pipe:0", *FIRST_STREAMS, "-c", "copy", "-movflags", "faststart", "-f", "mp4", "-y", str(part)]),
     ]
@@ -287,7 +295,7 @@ def publish(part: Path, target: Path) -> bool:
         return False
     except OSError:
         # exFAT and similar file systems need a checked rename instead.
-        if target.exists() or target.is_symlink():
+        if os.path.lexists(target):
             return False
         part.rename(target)
         return True
@@ -296,8 +304,6 @@ def publish(part: Path, target: Path) -> bool:
 
 
 def convert(name: str, host: str | None) -> None:
-    require("ffmpeg", "ffprobe", "nice", *(["ssh"] if host else []))
-
     source = Path(name)
     if not source.is_file():
         raise Failure(f"Error: File {q(name)} does not exist")
@@ -313,6 +319,10 @@ def convert(name: str, host: str | None) -> None:
     before = probe(source_abs)
     if before is None:
         raise Failure(f"Error: No video stream found in {q(name)}")
+    # The report needs the source duration and dimensions, so check them
+    # before the encode.
+    if before.duration is None or min(before.width, before.height) <= 0:
+        raise Failure(f"Error: Could not read the duration or dimensions of {q(name)}")
 
     # Drop the last extension only. Dotfiles and extensionless names stay whole.
     stem   = source_rel.name.rpartition(".")[0] or source_rel.name
@@ -321,7 +331,7 @@ def convert(name: str, host: str | None) -> None:
     part   = target.with_name(f"{stem}.av1.part.{os.getpid()}.mp4")
     if not target.resolve().is_relative_to(OUTPUT_DIR.resolve()):
         raise Failure(f"Error: Output path must stay within '{OUTPUT_DIR}'")
-    if target.exists() or target.is_symlink():
+    if os.path.lexists(target):
         raise Failure(f"Error: Target file {q(target)} already exists")
 
     # Check the encoder host before the long encode starts.
@@ -340,7 +350,7 @@ def convert(name: str, host: str | None) -> None:
     keep_part = False
     try:
         if host:
-            encode_remote(source_abs, part, host)
+            encode_remote(source_abs, part, host, before.acodec)
         else:
             encode_local(source_abs, part)
         try:
@@ -356,7 +366,7 @@ def convert(name: str, host: str | None) -> None:
             part.unlink(missing_ok=True)
 
     # A successful run produces both the video and its report.
-    elapsed = int(time.monotonic() - started)
+    elapsed = time.monotonic() - started
     try:
         after = probe(target)
         if after is None:
@@ -399,13 +409,27 @@ def run_script(workdir: Path, host: str | None, clip: str) -> subprocess.Complet
     # Pass the host explicitly, so an empty --host also overrides
     # VIDEO2AV1_HOST in the child.
     command = [sys.executable, str(Path(__file__).resolve()), "--host", host or "", clip]
-    result  = subprocess.run(command, cwd=workdir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    with subprocess.Popen(command, cwd=workdir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as proc:
+        try:
+            output, _ = proc.communicate()
+        except BaseException:
+            # SIGTERM lets the child run its finally blocks and stop its
+            # encoder stages before this process exits.
+            proc.terminate()
+            proc.wait()
+            raise
+    result = subprocess.CompletedProcess(command, proc.returncode, output)
     if result.returncode != 0:
         print("\n".join(result.stdout.splitlines()[-20:]), file=sys.stderr)
     return result
 
 
-def encoder_threads(log: str) -> int:
+def encoder_lp(log: str) -> int:
+    """Return the SVT-AV1 level of parallelism from the log, or 0 if absent.
+
+    The value is for information only. SVT_LOG and the SVT-AV1 version
+    control whether the log contains this line.
+    """
     found = re.search(r"Level of Parallelism: (\d+)", log)
     return int(found[1]) if found else 0
 
@@ -417,8 +441,6 @@ def expect(condition: bool, message: str) -> None:
 
 def self_test(host: str | None) -> None:
     """Encode generated clips with this script and check the output shape."""
-    require("ffmpeg", "ffprobe", "nice", *(["ssh"] if host else []))
-
     with tempfile.TemporaryDirectory(prefix="video2av1_test.") as tmp_name:
         tmp = Path(tmp_name)
         print("Self-test: generating test clips...")
@@ -426,7 +448,7 @@ def self_test(host: str | None) -> None:
         make_clip(tmp / "portrait.mp4", "1080x1920", 30)
         make_clip(tmp / "fast.mp4", "1920x1080", 60)
 
-        threads = 0
+        lp = 0
         for clip in ("input", "portrait", "fast"):
             result = run_script(tmp, host, f"{clip}.mp4")
             log    = result.stdout
@@ -434,10 +456,7 @@ def self_test(host: str | None) -> None:
             expect("Error parsing option" not in log, f"bad encoder option in {clip}")
             expect(not host or f"Host: {host} (pipe over ssh)" in log, "remote encode path did not run")
 
-            # The thread count depends on the encoder and CPU affinity, so
-            # any positive count passes.
-            expect(encoder_threads(log) >= 1, "encoder did not report a thread count")
-            threads = threads or encoder_threads(log)
+            lp = lp or encoder_lp(log)
 
         output = tmp / OUTPUT_DIR / "input.av1.mp4"
         expect(output.is_file(), "output missing")
@@ -450,7 +469,9 @@ def self_test(host: str | None) -> None:
         text = report.read_text()
         for label in REPORT_LABELS:
             expect(re.search(rf"^{label}:", text, re.MULTILINE) is not None, f"report line '{label}' missing")
-        expect(re.search(r"inf|nan", text, re.IGNORECASE) is None, "report has non-finite values")
+        # Check the number lines only. Host and file names can contain "inf" or "nan".
+        numbers = "\n".join(line for line in text.splitlines() if line.startswith(("Input:", "Output:", "Saved:", "Time:")))
+        expect(re.search(r"\b(?:inf|nan)\b", numbers, re.IGNORECASE) is None, "report has non-finite values")
 
         portrait = probe(tmp / OUTPUT_DIR / "portrait.av1.mp4")
         fast     = probe(tmp / OUTPUT_DIR / "fast.av1.mp4")
@@ -458,7 +479,7 @@ def self_test(host: str | None) -> None:
         expect(fast is not None and fast.fps == "30/1", f"60 fps input got {fast and fast.fps}, expected 30/1")
 
     suffix = f", on {host}" if host else ""
-    print(f"Self-test OK: 1440x810, {threads} threads, audio kept, report checked, portrait and 60 fps capped{suffix}")
+    print(f"Self-test OK: 1440x810, lp {lp or '?'}, audio kept, report checked, portrait and 60 fps capped{suffix}")
 
 
 def print_table(header: list[str], rows: list[list[str]]) -> None:
@@ -475,7 +496,6 @@ def benchmark(host: str | None) -> None:
     Each time covers the whole run of this script: probe, encode, any ssh
     transfer, publish, and report. Clip generation stays outside the timing.
     """
-    require("ffmpeg", "ffprobe", "nice", *(["ssh"] if host else []))
     where = f"host {host} (pipe over ssh)" if host else "local, nice 19"
 
     with tempfile.TemporaryDirectory(prefix="video2av1_bench.") as tmp_name:
@@ -509,11 +529,11 @@ def benchmark(host: str | None) -> None:
                 f"{frames / elapsed:.1f}",
                 format_size(out_size),
                 f"{out_size * 8 / media.duration / 1_000_000:.2f} Mb/s",
-                str(encoder_threads(result.stdout) or "?"),
+                str(encoder_lp(result.stdout) or "?"),
             ])
 
     print()
-    print_table(["Clip", "Output", "Time", "Speed", "Enc fps", "Size", "Bitrate", "Threads"], rows)
+    print_table(["Clip", "Output", "Time", "Speed", "Enc fps", "Size", "Bitrate", "LP"], rows)
 
 
 def parse_args() -> argparse.Namespace:
@@ -538,6 +558,7 @@ def main() -> int:
     args = parse_args()
     host = args.host or None
     try:
+        require("ffmpeg", "ffprobe", "nice", *(["ssh"] if host else []))
         if args.self_test:
             self_test(host)
         elif args.benchmark:
