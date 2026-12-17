@@ -5,7 +5,7 @@ Video: SVT-AV1 preset 10, CRF 34, 8-bit, long side <= 1440, short side <= 810,
 fps <= 30. Audio: the first audio stream becomes AAC 128k. Other streams drop.
 The local encode runs at nice 19 with the encoder default thread count.
 A terminal shows one progress bar with ETA. Captured output gets one progress
-line at each 10% step and the full encoder log.
+line at each 5% step and the full encoder log.
 
 With --host (or VIDEO2AV1_HOST), the script pipes the source to that ssh host
 and pipes the result back. The host needs FFmpeg with libsvtav1, nice, and
@@ -103,7 +103,7 @@ class Progress:
 
     A terminal gets one bar that redraws in place, for example:
     " 42.3% [#####-------] 1:23/3:20  45.0 fps  1.52x  ETA 1m 10s".
-    Captured output gets one plain line at each 10% step, so logs stay short.
+    Captured output gets one plain line at each 5% step, so logs stay short.
     Other stderr lines pass through above the bar.
     The duration is the positive source length in seconds. convert() checks
     it before an encode starts.
@@ -153,7 +153,7 @@ class Progress:
         details = ["  ".join(part for part in layout if part) for layout in layouts]
 
         if not INTERACTIVE:
-            step = int(fraction * 10)
+            step = int(fraction * 20)
             if step > self.step:
                 self.step = step
                 print(f"Progress: {percent.strip()} {details[0]}".rstrip(), file=sys.stderr, flush=True)
