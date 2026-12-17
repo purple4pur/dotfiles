@@ -168,9 +168,12 @@ class Progress:
             columns = 79
         detail = next((text for text in details if len(percent) + 1 + len(text) <= columns), details[-1])
 
-        # Reserve room for the longest full detail text, so the bar keeps one
-        # width. The bar shows only beside the full layout.
-        width = min(40, columns - len(percent) - 52)
+        # Reserve room for a 48-character detail text, so the bar keeps one
+        # width for typical values. A longer detail text makes the bar
+        # shorter, so the line fits and the ETA stays visible. The 4 extra
+        # columns hold " [", "]", and the space before the detail text. The
+        # bar shows only beside the full layout.
+        width = min(40, columns - len(percent) - 4 - max(48, len(details[0])))
         bar   = ""
         if width >= 10 and detail == details[0]:
             filled = round(fraction * width)
