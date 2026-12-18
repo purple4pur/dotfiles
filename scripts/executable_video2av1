@@ -59,7 +59,7 @@ ENCODE_ARGS = [
     "-c:a", "aac", "-b:a", "128k",
 ]
 
-REMOTE_CHECK  = "command -v ffmpeg >/dev/null 2>&1 && command -v nice >/dev/null 2>&1 && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libsvtav1"
+REMOTE_CHECK  = "command -v {ffmpeg} >/dev/null 2>&1 && command -v nice >/dev/null 2>&1 && {ffmpeg} -hide_banner -encoders 2>/dev/null | grep -q libsvtav1"
 REPORT_LABELS = ("Source", "Video", "Changes", "Audio", "Encoder", "Input", "Output", "Saved", "Time")
 
 # The encode writes "key=value" progress blocks to stderr, and each block ends
@@ -210,6 +210,11 @@ def q(path: Path | str) -> str:
 
 def now_iso() -> str:
     return datetime.now().astimezone().strftime("%Y-%m-%dT%H:%M%z")
+
+
+def remote_ffmpeg() -> str:
+    """Return the ffmpeg command for the encoder host."""
+    return os.environ.get("VIDEO2AV1_REMOTE_FFMPEG") or "ffmpeg"
 
 
 def require(*commands: str) -> None:
@@ -387,7 +392,7 @@ def encode_remote(
     show above the bar.
     """
     transport_audio = "copy" if acodec in MKV_COPY_AUDIO else "flac"
-    remote_cmd      = shlex.join([*ENCODE_PREFIX, *FFMPEG, *PROGRESS_ARGS, "-i", "pipe:0", *ENCODE_ARGS, "-f", "matroska", "pipe:1"])
+    remote_cmd      = shlex.join([*ENCODE_PREFIX, remote_ffmpeg(), *FFMPEG[1:], *PROGRESS_ARGS, "-i", "pipe:0", *ENCODE_ARGS, "-f", "matroska", "pipe:1"])
     stages          = [
         ("local demux", [*NICE, *FFMPEG, "-loglevel", "error", "-i", str(source), *FIRST_STREAMS, "-c:v", "copy", "-c:a", transport_audio, "-f", "matroska", "pipe:1"]),
         ("remote encode", ["ssh", *SSH_OPTS, "--", host, remote_cmd]),
@@ -478,7 +483,7 @@ def convert(name: str, host: str | None) -> None:
         raise Failure(f"Error: Target file {q(target)} already exists")
 
     # Check the encoder host before the long encode starts.
-    if host and subprocess.run(["ssh", "-n", *SSH_OPTS, "--", host, REMOTE_CHECK]).returncode != 0:
+    if host and subprocess.run(["ssh", "-n", *SSH_OPTS, "--", host, REMOTE_CHECK.format(ffmpeg=q(remote_ffmpeg()))]).returncode != 0:
         raise Failure(f"Error: ssh to {q(host)} failed; check the host, host key, key-based auth, and remote ffmpeg with libsvtav1")
 
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -682,14 +687,22 @@ def benchmark(host: str | None) -> None:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Convert a video inside the current directory to AV1 under video2av1_output/.",
-        epilog="The host needs FFmpeg with libsvtav1, nice, and key-based ssh auth. Use ./NAME or -- NAME for a file name that starts with '-'.",
+        epilog="The host needs FFmpeg with libsvtav1, nice, and key-based ssh auth. Use ./NAME or -- NAME for a file name that starts with '-'. Full documentation: https://github.com/purple4pur/dotfiles/blob/master/docs/video2av1.md",
     )
     parser.add_argument("--host", default=os.environ.get("VIDEO2AV1_HOST", ""), help="encode on this ssh host (default: $VIDEO2AV1_HOST, empty for local)")
+    parser.add_argument("--remote-ffmpeg", metavar="CMD", help="ffmpeg command on the host (default: $VIDEO2AV1_REMOTE_FFMPEG, then ffmpeg); needs a host")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("file", nargs="?", help="video file inside the current directory")
     mode.add_argument("--self-test", action="store_true", help="encode generated clips and check the output shape")
     mode.add_argument("--benchmark", action="store_true", help=f"time conversions of {BENCH_SECONDS} s H.264 1080p@60 and 4k@30 clips")
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.remote_ffmpeg is not None:
+        if not args.host:
+            parser.error("--remote-ffmpeg needs a host from --host or $VIDEO2AV1_HOST")
+        # The --self-test and --benchmark child runs read the value from the
+        # environment, so they use the same remote ffmpeg.
+        os.environ["VIDEO2AV1_REMOTE_FFMPEG"] = args.remote_ffmpeg
+    return args
 
 
 def main() -> int:

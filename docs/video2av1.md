@@ -13,9 +13,9 @@ Chezmoi deploys the script as `~/scripts/video2av1`.
 ## Usage
 
 ```bash
-video2av1 [--host HOST] FILE
-video2av1 [--host HOST] --self-test
-video2av1 [--host HOST] --benchmark
+video2av1 [--host HOST [--remote-ffmpeg CMD]] FILE
+video2av1 [--host HOST [--remote-ffmpeg CMD]] --self-test
+video2av1 [--host HOST [--remote-ffmpeg CMD]] --benchmark
 ```
 
 `FILE`, `--self-test`, and `--benchmark` are exclusive. Give exactly one.
@@ -24,6 +24,7 @@ video2av1 [--host HOST] --benchmark
 | --- | --- |
 | `FILE` | Convert this file. The path must resolve inside the current directory. |
 | `--host HOST` | Encode on the ssh host `HOST`. The default is `$VIDEO2AV1_HOST`. An empty value selects a local encode. |
+| `--remote-ffmpeg CMD` | Run `CMD` as ffmpeg on the host. The default is `$VIDEO2AV1_REMOTE_FFMPEG`, then `ffmpeg`. The flag needs a host. Without a host, the script stops with exit code 2. |
 | `--self-test` | Convert generated clips and check the output shape. |
 | `--benchmark` | Time full conversions of generated 15 s H.264 clips. |
 
@@ -90,7 +91,7 @@ When stderr is not a terminal, the script prints one `Progress:` line at each 5%
 
 With `--host HOST` or `VIDEO2AV1_HOST`, the encode runs on `HOST`. The host needs:
 
-- `ffmpeg` with `libsvtav1`.
+- `ffmpeg` with `libsvtav1`. To use a different command, give `--remote-ffmpeg CMD` or set `VIDEO2AV1_REMOTE_FFMPEG`.
 - `nice`.
 - Key-based ssh authentication. The script uses `BatchMode=yes`, so ssh does not ask for a password.
 
@@ -103,6 +104,43 @@ The script checks the host before the encode starts. Then it runs a pipe with th
 The video upload thus stays near the source bitrate. The remote pipe can shift the container start times by one frame. It can also add one audio priming frame. The measured content offset is about 12 ms.
 
 Put ssh transport settings, such as a port or an identity file, in `~/.ssh/config`.
+
+### Windows ffmpeg through WSL
+
+A WSL host can run the Windows `ffmpeg.exe`. The remote stage uses only pipes, so `ffmpeg.exe` gets no Linux file paths.
+
+WSL does not give Linux environment variables to Windows programs. It gives only the variables that `WSLENV` names. Without `SVT_LOG`, `ffmpeg.exe` prints the SVT-AV1 information log above the progress bar.
+
+1. On the host, create `/usr/local/bin/ffmpeg-win` with this content. Change the `ffmpeg.exe` path to your path.
+
+   ```sh
+   #!/bin/sh
+   # Add SVT_LOG to WSLENV and keep the entries that WSLENV already has.
+   export WSLENV="SVT_LOG${WSLENV:+:$WSLENV}"
+   exec "/mnt/c/ffmpeg/bin/ffmpeg.exe" "$@"
+   ```
+
+2. Make the wrapper executable:
+
+   ```bash
+   sudo chmod +x /usr/local/bin/ffmpeg-win
+   ```
+
+3. On this machine, make sure that the host can start the wrapper through ssh:
+
+   ```bash
+   ssh HOST ffmpeg-win -hide_banner -version
+   ```
+
+   The command prints the ffmpeg version. Some WSL setups cannot start Windows programs from an ssh session. In that case, the command fails.
+
+4. Encode with the wrapper:
+
+   ```bash
+   video2av1 --host HOST --remote-ffmpeg ffmpeg-win FILE
+   ```
+
+`nice -n 19` changes the priority of the WSL process only. The Windows `ffmpeg.exe` process keeps the normal priority.
 
 ## Self-test
 
