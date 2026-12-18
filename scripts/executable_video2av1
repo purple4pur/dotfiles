@@ -1,19 +1,8 @@
 #!/usr/bin/env python3
 """Convert one video to AV1 with AAC audio and write a conversion report.
 
-Video: SVT-AV1 preset 10, CRF 34, 8-bit, long side <= 1440, short side <= 810,
-fps <= 30. Audio: the first audio stream becomes AAC 128k. Other streams drop.
-The local encode runs at nice 19 with the encoder default thread count.
-A terminal shows one progress bar with ETA. Captured output gets one progress
-line at each 5% step and the full encoder log.
-
-With --host (or VIDEO2AV1_HOST), the script pipes the source to that ssh host
-and pipes the result back. The host needs FFmpeg with libsvtav1, nice, and
-key-based ssh auth. The remote pipe can shift container start times by one
-frame and add one audio priming frame.
-
---self-test checks the output shape on short generated clips. --benchmark
-times full conversions of 15 s H.264 1080p@60 and 4k@30 clips.
+Usage, settings, output files, remote encode, and exit codes:
+https://github.com/purple4pur/dotfiles/blob/master/docs/video2av1.md
 """
 
 # Python 3.11 parses the next statement. Older versions stop on it and print
