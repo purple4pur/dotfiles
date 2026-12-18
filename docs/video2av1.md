@@ -26,7 +26,7 @@ video2av1 [--host HOST [--remote-ffmpeg CMD]] --benchmark
 | `--host HOST` | Encode on the ssh host `HOST`. The default is `$VIDEO2AV1_HOST`. An empty value selects a local encode. |
 | `--remote-ffmpeg CMD` | Run `CMD` as ffmpeg on the host. The default is `$VIDEO2AV1_REMOTE_FFMPEG`, then `ffmpeg`. The flag needs a host. Without a host, the script stops with exit code 2. |
 | `--self-test` | Convert generated clips and check the output shape. |
-| `--benchmark` | Time full conversions of generated 15 s H.264 clips. |
+| `--benchmark` | Time five full conversions each of generated 15 s H.264 clips. |
 
 For a file name that starts with `-`, use `./NAME` or `-- NAME`.
 
@@ -156,17 +156,19 @@ The self-test also fails on an encoder option error or a report value of `inf` o
 
 ## Benchmark
 
-`--benchmark` generates two 15 s H.264 clips with AAC audio: `1080p60` at 1920x1080 and 60 fps, and `4k30` at 3840x2160 and 30 fps. Then it converts each clip and prints a table:
+`--benchmark` generates two 15 s H.264 clips with AAC audio once: `1080p60` at 1920x1080 and 60 fps, and `4k30` at 3840x2160 and 30 fps. Then it converts each clip five times from the same source and prints a table:
 
 | Column | Meaning |
 | --- | --- |
 | `Clip` | The clip name. |
 | `Output` | The output size and frame rate. |
-| `Time` | The wall time of the full script run: probe, encode, ssh transfer, move, and report. Clip generation is not part of it. |
-| `Speed` | Media seconds for each wall second. |
-| `Enc fps` | Output frames for each wall second, after the 30 fps limit. |
-| `Size` | The output file size. |
-| `Bitrate` | The average output bitrate. |
+| `Runs` | The number of timed conversions. |
+| `Time median (min-max)` | The median wall time of the full script runs, with the shortest and longest times. Each run covers probe, encode, ssh transfer, move, and report. Clip generation and output cleanup are not part of it. |
+| `Mean +/- SD` | The mean wall time and standard deviation of the runs. |
+| `Speed` | Media seconds for each wall second at the median time. |
+| `Enc fps` | Output frames for each wall second at the median time, after the 30 fps limit. |
+| `Size` | The median output file size, with the range when the runs differ. |
+| `Bitrate` | The median output bitrate, with the range when the runs differ. |
 | `LP` | The SVT-AV1 level of parallelism, or `?` when the log does not show it. |
 
 ## Exit codes

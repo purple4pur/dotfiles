@@ -18,6 +18,7 @@ import re
 import shlex
 import shutil
 import signal
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -76,6 +77,7 @@ ENCODE_PREFIX = ["env", "SVT_LOG=2", *NICE] if INTERACTIVE else NICE
 TEST_VIDEO_ARGS  = ["-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p"]
 BENCH_VIDEO_ARGS = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
 BENCH_SECONDS    = 15
+BENCH_RUNS       = 5
 BENCH_CLIPS      = (("1080p60", "1920x1080", 60), ("4k30", "3840x2160", 30))
 
 
@@ -641,47 +643,86 @@ def print_table(header: list[str], rows: list[list[str]]) -> None:
 def benchmark(host: str | None) -> None:
     """Time full conversions of generated 15 s H.264 clips with AAC audio.
 
-    Each time covers the whole run of this script: probe, encode, any ssh
-    transfer, publish, and report. Clip generation stays outside the timing.
+    The clips are generated once. Each clip converts BENCH_RUNS times, and
+    each time covers the whole run of this script: probe, encode, any ssh
+    transfer, publish, and report. Clip generation and output cleanup stay
+    outside the timing. The table shows median, min-max, and mean +/- SD.
     """
     where = f"host {host} (pipe over ssh)" if host else "local, nice 19"
 
     with tempfile.TemporaryDirectory(prefix="video2av1_bench.") as tmp_name:
         tmp = Path(tmp_name)
         print(f"Benchmark: generating {BENCH_SECONDS} s H.264 clips...")
+        durations = {}
         for name, size, rate in BENCH_CLIPS:
-            make_clip(tmp / f"{name}.mp4", size, rate, seconds=BENCH_SECONDS, audio=True, video_args=BENCH_VIDEO_ARGS)
+            source = tmp / f"{name}.mp4"
+            make_clip(source, size, rate, seconds=BENCH_SECONDS, audio=True, video_args=BENCH_VIDEO_ARGS)
+            source_media = probe(source)
+            if source_media is None or source_media.duration is None:
+                raise Failure(f"Error: Generated benchmark clip {name} is unreadable")
+            durations[name] = source_media.duration
 
         print(f"Benchmark: libsvtav1 preset {PRESET}, CRF {CRF} | {where}")
+        print(f"Benchmark: {BENCH_RUNS} runs per clip; clip generation and output cleanup are not timed")
         rows = []
         for name, size, rate in BENCH_CLIPS:
-            print(f"Benchmark: encoding {name} ({size} @ {rate} fps)...")
-            started = time.monotonic()
-            result  = run_script(tmp, host, f"{name}.mp4")
-            elapsed = time.monotonic() - started
-            if result.returncode != 0:
-                raise Failure(f"Error: Benchmark conversion of {name} failed")
-
             output = tmp / OUTPUT_DIR / f"{name}.av1.mp4"
-            media  = probe(output)
-            if media is None or media.duration is None:
-                raise Failure(f"Error: Benchmark output of {name} is unreadable")
-            # Output frames per wall-clock second, after the 30 fps cap.
-            frames   = media.duration * fps_value(media.fps)
-            out_size = output.stat().st_size
+            report = output.with_name(f"{output.name}.report.txt")
+            times: list[float] = []
+            sizes: list[int] = []
+            bitrates: list[float] = []
+            frames_list: list[float] = []
+            lps: list[int] = []
+            media = None
+            for run in range(1, BENCH_RUNS + 1):
+                # convert() refuses an existing target, and cleanup is not timed.
+                output.unlink(missing_ok=True)
+                report.unlink(missing_ok=True)
+                print(f"Benchmark: encoding {name} ({size} @ {rate} fps), run {run}/{BENCH_RUNS}...")
+                started = time.monotonic()
+                result  = run_script(tmp, host, f"{name}.mp4")
+                elapsed = time.monotonic() - started
+                if result.returncode != 0:
+                    raise Failure(f"Error: Benchmark conversion of {name} failed on run {run}")
+
+                media = probe(output)
+                if media is None or media.duration is None:
+                    raise Failure(f"Error: Benchmark output of {name} is unreadable on run {run}")
+                # Output frames per wall-clock second, after the 30 fps cap.
+                frames   = media.duration * fps_value(media.fps)
+                out_size = output.stat().st_size
+                times.append(elapsed)
+                sizes.append(out_size)
+                bitrates.append(out_size * 8 / media.duration / 1_000_000)
+                frames_list.append(frames)
+                lps.append(encoder_lp(result.stdout))
+
+            median_time = statistics.median(times)
+            mean_time   = statistics.mean(times)
+            sd_time     = statistics.stdev(times) if len(times) > 1 else 0.0
+            size_text   = format_size(statistics.median(sizes))
+            if min(sizes) != max(sizes):
+                size_text += f" ({format_size(min(sizes))}-{format_size(max(sizes))})"
+            rate_text = f"{statistics.median(bitrates):.2f} Mb/s"
+            if min(bitrates) != max(bitrates):
+                rate_text += f" ({min(bitrates):.2f}-{max(bitrates):.2f})"
+            lp_values = sorted(set(lps))
+            lp_text   = str(lp_values[0]) if len(lp_values) == 1 and lp_values[0] else "?"
             rows.append([
                 name,
                 f"{media.width}x{media.height}@{format_fps(media.fps)}",
-                f"{elapsed:.1f}s",
-                f"{BENCH_SECONDS / elapsed:.2f}x",
-                f"{frames / elapsed:.1f}",
-                format_size(out_size),
-                f"{out_size * 8 / media.duration / 1_000_000:.2f} Mb/s",
-                str(encoder_lp(result.stdout) or "?"),
+                str(BENCH_RUNS),
+                f"{median_time:.2f} s ({min(times):.2f}-{max(times):.2f})",
+                f"{mean_time:.2f} +/- {sd_time:.2f} s",
+                f"{durations[name] / median_time:.2f}x" if median_time > 0 else "?",
+                f"{statistics.median(frames_list) / median_time:.1f}" if median_time > 0 else "?",
+                size_text,
+                rate_text,
+                lp_text,
             ])
 
     print()
-    print_table(["Clip", "Output", "Time", "Speed", "Enc fps", "Size", "Bitrate", "LP"], rows)
+    print_table(["Clip", "Output", "Runs", "Time median (min-max)", "Mean +/- SD", "Speed", "Enc fps", "Size", "Bitrate", "LP"], rows)
 
 
 def parse_args() -> argparse.Namespace:
@@ -694,7 +735,7 @@ def parse_args() -> argparse.Namespace:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("file", nargs="?", help="video file inside the current directory")
     mode.add_argument("--self-test", action="store_true", help="encode generated clips and check the output shape")
-    mode.add_argument("--benchmark", action="store_true", help=f"time conversions of {BENCH_SECONDS} s H.264 1080p@60 and 4k@30 clips")
+    mode.add_argument("--benchmark", action="store_true", help=f"time {BENCH_RUNS} conversions each of generated {BENCH_SECONDS} s H.264 1080p@60 and 4k@30 clips")
     args = parser.parse_args()
     if args.remote_ffmpeg is not None:
         if not args.host:
