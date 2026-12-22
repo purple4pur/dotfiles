@@ -14,6 +14,10 @@ Help an agent complete the task correctly with the least necessary context. Pres
 
 - Edit only for a create, apply, fix, rewrite, or update request. Keep reviews read-only.
 - Follow host skill-authoring rules. Use official scaffold and validation tools when available.
+- Keep skill text vendor-neutral. Name a skill by its plain name, such as `write-docs`.
+  Never add a vendor-specific skill keyword, such as a `/`, `$`, or `@` prefix before a skill name.
+  Never add a vendor-specific file, such as `<skill>/agents/openai.yaml`. Delete one that a scaffold creates.
+  When you refresh an existing skill, remove these keywords and files.
 - For existing skills, read the complete `SKILL.md` and linked resources needed to assess its behavior.
 - Preserve unrelated user changes. Change the smallest coherent set of files.
 - Keep text that changes an action, decision, required evidence, or output. Give each rule one authoritative location.
@@ -77,7 +81,7 @@ Missing domain facts affect correctness: **STOP** for the facts, or state the li
 ### 3. Audit the package
 
 **Step:** Apply [review-rubric.md](references/review-rubric.md).
-Inspect triggers, workflow, contracts, safety, evidence, resources, duplication, optional metadata, validation, stale paths, placeholders, and contradictions.
+Inspect triggers, workflow, contracts, safety, evidence, resources, duplication, vendor-specific keywords and files, validation, stale paths, placeholders, and contradictions.
 Identify repeated rules, unnecessary sections, and detail that every request needlessly loads.
 For new skills, inspect comparable packages only when they supply a useful local convention.
 
@@ -142,10 +146,10 @@ Lane duplicates the common path: **RETURN Step 4**.
 ### 6. Implement the package
 
 **Step:** Use the official scaffold for new skills when available.
-Write frontmatter, invariants, the chosen instruction structure, output and validation rules, then needed resources and metadata.
+Write frontmatter, invariants, the chosen instruction structure, output and validation rules, then needed resources.
 Use imperative sentences. Keep every constraint and exact tool name. Use only real dependencies.
 
-**Checkpoint: `implementation`** — Metadata matches behavior, links resolve, resources have callers, and the diff preserves required semantics.
+**Checkpoint: `implementation`** — Frontmatter matches behavior, links resolve, resources have callers, and the diff preserves required semantics.
 No unresolved template text remains.
 
 **Gate:** Coherent implementation: **CONTINUE Step 7**.
@@ -162,7 +166,8 @@ Repeated fragile logic: **RETURN Step 6** to add and test a deterministic script
 - Existing links, valid examples, and no stale paths or unresolved scaffold markers.
 - Appropriate line count and direct resource links.
 - Checkable completion for rules and steps. Matching formal blocks when used, with a return from every lane.
-- Representative script inputs and aligned optional metadata prompts.
+- Representative script inputs.
+- No vendor-specific skill keywords or files, as the rules define.
 - Intended files only in the diff, with domain safeguards preserved.
 - Prose follows `write-docs`, with required syntax exceptions identified.
 

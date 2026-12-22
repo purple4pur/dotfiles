@@ -60,7 +60,7 @@ Give every resource a caller. Keep each rule in one authoritative location and a
 
 ### 7. Validation
 
-Check the official validator, links, placeholders, metadata, scripts, and representative routes.
+Check the official validator, links, placeholders, frontmatter, vendor-neutral text, scripts, and representative routes.
 Record skipped checks and dependency limits.
 
 **Hard gate:** Validation claims describe only checks that ran.
