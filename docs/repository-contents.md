@@ -172,6 +172,7 @@ Local skills remain outside that dependency list.
 | --- | --- | --- |
 | [cross-review-and-fix](../dot_skills/cross-review-and-fix/SKILL.md) | Use independent reviewer subagents to audit code, then apply agreed fixes. | Local |
 | [devops](../dot_skills/devops/SKILL.md) | Read and update the `~/devops` operations records, and bootstrap them on a new machine. | Local |
+| [draft-pr](../dot_skills/draft-pr/SKILL.md) | Draft a PR title and body for the current branch into a local file under `.git/draft-pr/`. | Local |
 | [purple-coding-style](../dot_skills/purple-coding-style/SKILL.md) | Apply coding conventions to source changes. | Local |
 | [record-each-step](../dot_skills/record-each-step/SKILL.md) | Commit logical changes and manage later contributions when explicitly enabled. | Local |
 | [session-performance-report](../dot_skills/session-performance-report/SKILL.md) | Measure local Qwen Code or Codex session logs. | Local |
