@@ -5,7 +5,9 @@ description: >
   sysadmin work on any host: containers, systemd units, reverse proxies,
   tunnels, DNS, TLS, disks, backups, secret rotation, installs, deployments,
   and any other change to live machine state. Read the records before the work
-  starts, and bootstrap them when `$HOME/devops` does not exist.
+  starts, and bootstrap them when `$HOME/devops` does not exist. Refresh all
+  records on request: check each page against its live host and update changed
+  facts.
 ---
 
 # DevOps records
@@ -31,6 +33,7 @@ is the memory that outlives the session.
 
 **Gate:** Pass: **CONTINUE Step 2**.
 Fail: **ENTER Bootstrap**.
+The request is to refresh the records: **ENTER Refresh records**.
 
 ### 2. Route the fact
 
@@ -64,6 +67,17 @@ Unrelated changes are staged: **RETURN Step 4**.
 
 ## Conditional lanes
 
+### Refresh records
+
+**Entry:** The user asks to refresh the records or their status.
+
+**Step:** Read every page in `ops/` and the machine table. For each host, follow its access path and check each dated fact with the commands that the page or the README Verification section names. Use Step 3 to update the owning page when a value differs, and put today's date on each page you checked.
+
+**Checkpoint: `refresh_result`** — Every page has a check result from its host, each checked page carries today's date, and no page repeats another page's fact.
+
+**Gate:** All pages checked: **RETURN Step 4**.
+A host is unreachable or a check fails: **STOP** with the host name, page, and failed command.
+
 ### Bootstrap
 
 **Entry:** The machine that owns the fact has no `~/devops` Git repository.
@@ -92,4 +106,4 @@ Git or write access fails: **STOP** with the failed command.
 
 ## Report
 
-End with the repository path, the document, its verification date, and the commit subject.
+End with the repository path, the document or documents, their verification dates, and the commit subject.
