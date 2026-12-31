@@ -1,8 +1,8 @@
-{{- /* Bump the tag in url and the hash together. The hash comes from the release asset MapleMonoNormalNL-NF-CN.sha256. */ -}}
+{{- /* Bump the tag in url and the hash together. The hash is the GitHub release asset digest of MapleMonoNormalNL-NF-CN.zip; v8.0 has no .sha256 asset. */ -}}
 {{ if eq .chezmoi.os "linux" -}}
 [".local/share/fonts/MapleMono"]
     type = "archive"
-    url = "https://github.com/subframe7536/maple-font/releases/download/v7.9/MapleMonoNormalNL-NF-CN.zip"
-    checksum.sha256 = "af8082c484cb1103da6c2efa4b76f403fe342f9a3ac81ff665b8c6c66c2f8863"
+    url = "https://github.com/subframe7536/maple-font/releases/download/v8.0/MapleMonoNormalNL-NF-CN.zip"
+    checksum.sha256 = "9410b5bb3b4f17e56e42ef3566b8af395ea702273428735fe83ff710311470c5"
     include = ["*.ttf", "LICENSE.txt"]
 {{ end -}}
