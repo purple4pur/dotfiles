@@ -1,8 +1,8 @@
 ---
 name: draft-pr
 description: >
-  Draft a pull request title and body for the current Git branch into a local
-  Markdown file under .git/draft-pr/. Use for "draft-pr", "draft-pr against
+  Draft a pull request title and body for the current Git branch into local
+  Markdown files under .git/draft-pr/. Use for "draft-pr", "draft-pr against
   BRANCH", "draft a PR", or "write the PR title and body". Can rename an
   unclear local branch. Never pushes, commits, or opens the PR.
 ---
@@ -10,7 +10,7 @@ description: >
 # Draft PR
 
 Draft the PR title and body for the current branch against one base branch.
-Save the draft in the Git directory for the user to review, push, and open later.
+Save the title and body as two files in the Git directory. The user reviews, pushes, and opens the PR later.
 
 ## Rules
 
@@ -118,14 +118,18 @@ Then run `git branch -m <new_name>`.
 Name exists or fails the format check: **RETURN Step 4** with another name.
 Upstream exists: **STOP** and ask. If the user declines, keep the name and **CONTINUE Step 5**.
 
-### 5. Write the draft file
+### 5. Write the draft files
 
 **Step:** Get the directory with `git rev-parse --path-format=absolute --git-path draft-pr`. This path is also correct in a linked worktree.
-Create the directory. Name the file after the branch, with each `/` replaced by `-`, such as `fix-video2av1-review.md`.
-If the file exists, move it to `<name>.prev.md`. The old file can contain edits by the user.
-Write the title on line 1 as `# <title>`, an empty line 2, and the body from line 3.
+Create the directory. Set `<name>` to the branch name, with each `/` replaced by `-`, such as `fix-video2av1-review`.
+Write two files:
 
-**Checkpoint: `draft_file`** — The file exists, and `git status --porcelain` still prints nothing.
+- `<name>.title.md` holds only the title on one line, without a `#` prefix.
+- `<name>.body.md` holds the body from Step 3.
+
+If either file exists, first move it to `<name>.title.prev.md` or `<name>.body.prev.md`. The old file can contain edits by the user.
+
+**Checkpoint: `draft_files`** — Both files exist, and `git status --porcelain` still prints nothing.
 
 **Gate:** Checkpoint passes: **CONTINUE Step 6**. The write fails: **STOP** with the error.
 
@@ -133,19 +137,19 @@ Write the title on line 1 as `# <title>`, an empty line 2, and the body from lin
 
 **Step:** Print these items in chat:
 
-1. The absolute path of the draft file.
+1. The absolute paths of the title file and the body file.
 2. The base ref and commit, the ahead and behind counts, and any fetch failure or skipped check.
 3. The branch name, as `<old_name> → <new_name>` after a rename.
-4. The full file content in a `markdown` fence of four backticks, so fences in the body stay intact.
+4. The title, and the full body in a `markdown` fence of four backticks, so fences in the body stay intact.
 5. These commands for later use, with real values. Do not run them:
 
 ```bash
 git push -u origin <branch>
 gh pr create --base <base> --head <branch> \
-  --title "$(head -n 1 <draft_path> | sed 's/^# //')" \
-  --body-file <(tail -n +3 <draft_path>)
+  --title "$(cat <title_path>)" \
+  --body-file <body_path>
 ```
 
-**Checkpoint: `report`** — The chat shows the path, the base, the branch, and the complete file content.
+**Checkpoint: `report`** — The chat shows both paths, the base, the branch, the title, and the complete body.
 
 **Gate:** Report complete: **COMPLETE**.
