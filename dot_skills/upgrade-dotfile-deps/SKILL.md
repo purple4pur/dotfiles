@@ -30,6 +30,19 @@ Derive skill ownership from README's manifest. Preserve every skill outside its 
 Skip skill-monorepo infrastructure: `generated/`, `registry.json`, `compile.mjs`, and `*.mjs` at the skills root.
 Assume latest nvim. Use current APIs directly, without version guards or deprecated APIs in code and comments.
 
+### External skill directory names
+
+Every directory of an external skill has the `exact_` prefix, at all depths. Example: `dot_skills/exact_write-docs/exact_references/`.
+Chezmoi then removes a deployed file after upstream removes it. The `exact_` attribute covers only direct entries, so subdirectories need the prefix too.
+Local skills do not use the prefix. File names do not change.
+Stage each upstream skill with the same names before comparison or copy:
+
+```bash
+cp -r UPSTREAM_SKILL_DIR /tmp/deps/stage/exact_NAME
+find /tmp/deps/stage/exact_NAME -mindepth 1 -depth -type d |
+  while read -r d; do mv "$d" "${d%/*}/exact_${d##*/}"; done
+```
+
 Preserve these intentional local changes unless the user authorizes replacement for that dependency:
 
 - glow.nvim: removed auto-install line.
@@ -40,7 +53,7 @@ Preserve these intentional local changes unless the user authorizes replacement 
 ### Caveman repository scope
 
 The 2026-09-13 decision restricts `JuliusBrussee/caveman` to `skills/caveman` and `skills/caveman-commit`.
-Map both to the same-named `dot_skills/` directories. New upstream skills do not expand this allowlist.
+Map both to `dot_skills/exact_caveman` and `dot_skills/exact_caveman-commit`. New upstream skills do not expand this allowlist.
 Use two explicit README entries with deep links. This rule overrides generic skill rules and README globs.
 
 Remove previously vendored extras only after proving repository provenance and absence of user-owned content or unresolved local edits.
@@ -107,6 +120,7 @@ Network authority unavailable: **STOP** with the exact fetch and permission limi
 ### 3. Classify differences
 
 **Step:** Compare directories with `diff -rq --exclude=.git` and files with `cmp`.
+For external skills, compare the vendored directory with its staged copy from External skill directory names.
 For restructured sources, resolve vendored basenames to upstream paths and compare directory layouts.
 For versioned files, compare declared versions with `api.github.com/repos/O/R/releases/latest`.
 For the Maple Mono external, compare the tag in `url` with the latest tag. The state is `SAME` or `BEHIND`.
@@ -138,7 +152,7 @@ Font family name changed: **STOP** with the old and new names. The user must als
 **Step:** Verify complete selected sources and inventory vendor-only files before replacement or deletion.
 Apply only recorded decisions:
 
-- Skills: replace authorized directories and add skills only within scope. Remove only recorded extras.
+- Skills: replace authorized directories with staged copies, and add skills only within scope. Remove only recorded extras.
   Check `diff -rq` for vendor-only files before deletion. Return unaccounted files to Step 4.
 - Breaking changes: copy runtime files, licenses, README, docs, Lua, and plugins where applicable.
   Exclude `.git`, `.github`, tests, Makefile, and CI or development configuration.
@@ -182,6 +196,7 @@ Nvim unavailable and download fails: remove stale tags, record the limit, and **
   Require a clean exit and written probe marker. Exercise the new API through the actual runtime path.
 - Lua changes: run `assert(loadfile(f))` per file through headless nvim or `luac`.
 - Skill changes: compare with selected upstream sources and validate frontmatter.
+  Confirm that every directory of each external skill has `exact_`, and that no local skill directory has it.
   For caveman, assert exactly the two allowed skills remain from that repository and README names both.
   Confirm unrelated and user-owned skills are unchanged.
 - Mpv scripts: compare with upstream through `cmp`.

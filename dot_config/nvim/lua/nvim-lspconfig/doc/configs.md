@@ -37,7 +37,9 @@ Nvim by running `:help lspconfig-all`.
 - [beancount](#beancount)
 - [bicep](#bicep)
 - [biome](#biome)
+- [birdcc](#birdcc)
 - [bitbake_language_server](#bitbake_language_server)
+- [blood](#blood)
 - [blueprint_ls](#blueprint_ls)
 - [bqls](#bqls)
 - [bright_script](#bright_script)
@@ -51,6 +53,7 @@ Nvim by running `:help lspconfig-all`.
 - [cairo_ls](#cairo_ls)
 - [ccls](#ccls)
 - [cds_lsp](#cds_lsp)
+- [cinch](#cinch)
 - [cir_lsp_server](#cir_lsp_server)
 - [circom-lsp](#circom-lsp)
 - [clangd](#clangd)
@@ -62,6 +65,7 @@ Nvim by running `:help lspconfig-all`.
 - [codebook](#codebook)
 - [coffeesense](#coffeesense)
 - [contextive](#contextive)
+- [cook](#cook)
 - [copilot](#copilot)
 - [coq_lsp](#coq_lsp)
 - [cqlls](#cqlls)
@@ -118,6 +122,7 @@ Nvim by running `:help lspconfig-all`.
 - [fallow](#fallow)
 - [fennel_language_server](#fennel_language_server)
 - [fennel_ls](#fennel_ls)
+- [fid](#fid)
 - [fish_lsp](#fish_lsp)
 - [flow](#flow)
 - [flux_lsp](#flux_lsp)
@@ -313,6 +318,7 @@ Nvim by running `:help lspconfig-all`.
 - [rust_glancer](#rust_glancer)
 - [salt_ls](#salt_ls)
 - [scheme_langserver](#scheme_langserver)
+- [scilab_ls](#scilab_ls)
 - [scry](#scry)
 - [selene3p_ls](#selene3p_ls)
 - [serve_d](#serve_d)
@@ -386,6 +392,7 @@ Nvim by running `:help lspconfig-all`.
 - [tsc](#tsc)
 - [tsgo](#tsgo)
 - [tsp_server](#tsp_server)
+- [tsrs](#tsrs)
 - [ttags](#ttags)
 - [turbo_ls](#turbo_ls)
 - [turtle_ls](#turtle_ls)
@@ -525,7 +532,7 @@ Default config:
   ```
 - `root_markers` :
   ```lua
-  { "package.json", ".git" }
+  { "sfdx-project.json", "package.json", ".git" }
   ```
 
 ---
@@ -1866,10 +1873,41 @@ Default config:
 - `cmd`: [../lsp/biome.lua:17](../lsp/biome.lua#L17)
 - `filetypes` :
   ```lua
-  { "astro", "css", "graphql", "html", "javascript", "javascriptreact", "json", "jsonc", "markdown", "svelte", "typescript", "typescriptreact", "vue", "yaml" }
+  { "astro", "css", "graphql", "html", "javascript", "javascriptreact", "json", "jsonc", "markdown", "scss", "svelte", "typescript", "typescriptreact", "vue", "yaml" }
   ```
 - `root_dir`: [../lsp/biome.lua:17](../lsp/biome.lua#L17)
 - `workspace_required` : `true`
+
+---
+
+## birdcc
+
+https://github.com/bird-chinese-community/BIRD-LSP
+
+Language server for BIRD 2 and BIRD 3 routing configurations.
+Install with `npm install -g @birdcc/cli`.
+
+[BIRD.nvim](https://github.com/bird-chinese-community/BIRD.nvim) detects
+`bird.conf` and related files as `bird2`. For other paths use `:setfiletype bird2`.
+
+Snippet to enable the language server:
+```lua
+vim.lsp.enable('birdcc')
+```
+
+Default config:
+- `cmd` :
+  ```lua
+  { "birdcc", "lsp", "--stdio" }
+  ```
+- `filetypes` :
+  ```lua
+  { "bird2" }
+  ```
+- `root_markers` :
+  ```lua
+  { "bird.config.json", "birdcc.config.json", ".git" }
+  ```
 
 ---
 
@@ -1902,6 +1940,46 @@ Default config:
   ```lua
   { ".git" }
   ```
+
+---
+
+## blood
+
+https://github.com/anomalyco/blood
+
+ `blood lsp` — language server shipped with the Blood compiler toolchain.
+ Read-only today: diagnostics, hover, definition, document/workspace
+ symbols, and folding ranges; no completion, rename, references, or
+ formatting.
+@type vim.lsp.Config
+
+Snippet to enable the language server:
+```lua
+vim.lsp.enable('blood')
+```
+
+Default config:
+- `cmd` :
+  ```lua
+  { "blood", "lsp" }
+  ```
+- `filetypes` :
+  ```lua
+  { "blood" }
+  ```
+- `init_options` :
+  ```lua
+  {}
+  ```
+- `root_markers` :
+  ```lua
+  { "workspace.blood", "package.blood", ".git" }
+  ```
+- `settings` :
+  ```lua
+  {}
+  ```
+- `workspace_required` : `false`
 
 ---
 
@@ -2225,7 +2303,7 @@ Default config:
 
 ## cairo_ls
 
-[Cairo Language Server](https://github.com/starkware-libs/cairo/tree/main/crates/cairo-lang-language-server)
+[Cairo Language Server](https://github.com/software-mansion/cairols)
 
 First, install Cairo following [this tutorial](https://book.cairo-lang.org/ch01-01-installation.html)
 
@@ -2349,6 +2427,53 @@ Default config:
       validate = true
     }
   }
+  ```
+
+---
+
+## cinch
+
+https://cinch.systems/
+
+Cinch is a strict functional language with dependent and refinement types, row-typed effects,
+linear ownership, and native LLVM compilation without a garbage collector.
+
+https://github.com/iand675/cinch
+
+Cinch does not yet have a corresponding filetype built-in to Neovim.
+Add cinch as a recognized filetype by adding a vim.filetype.add declaration to your init.lua:
+
+```lua
+vim.filetype.add {
+  extension = {
+    cinch = "cinch",
+    core = function(_, bufnr)
+      local first = vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1] or ''
+      if first:match('^core %d+%s*$') then
+        return 'cinch-core'
+      end
+    end,
+  }
+}
+```
+
+Snippet to enable the language server:
+```lua
+vim.lsp.enable('cinch')
+```
+
+Default config:
+- `cmd` :
+  ```lua
+  { "cinch", "lsp" }
+  ```
+- `filetypes` :
+  ```lua
+  { "cinch", "cinch-core" }
+  ```
+- `root_markers` :
+  ```lua
+  { ".git", "package.toml", ".cinchlock" }
   ```
 
 ---
@@ -2714,6 +2839,34 @@ Default config:
 - `root_markers` :
   ```lua
   { ".contextive", ".git" }
+  ```
+
+---
+
+## cook
+
+https://cooklang.org/cli/commands/lsp/
+
+ `cook lsp`, a language server for the cook recipe markup language
+@type vim.lsp.Config
+
+Snippet to enable the language server:
+```lua
+vim.lsp.enable('cook')
+```
+
+Default config:
+- `cmd` :
+  ```lua
+  { "cook", "lsp" }
+  ```
+- `filetypes` :
+  ```lua
+  { "cook" }
+  ```
+- `root_markers` :
+  ```lua
+  { ".git" }
   ```
 
 ---
@@ -4935,6 +5088,38 @@ Default config:
 - `settings` :
   ```lua
   {}
+  ```
+
+---
+
+## fid
+
+https://fid-lang.org
+
+Fid is a self-hosting systems programming language whose compiler writes
+executables directly, with no LLVM, assembler, or linker.
+https://github.com/pledgeandgrow/fid
+
+`fid lsp` is the language server (JSON-RPC over stdio). The `.fd` filetype
+is `fides` (see https://github.com/pledgeandgrow/fid/tree/main/editors/neovim).
+
+Snippet to enable the language server:
+```lua
+vim.lsp.enable('fid')
+```
+
+Default config:
+- `cmd` :
+  ```lua
+  { "fid", "lsp" }
+  ```
+- `filetypes` :
+  ```lua
+  { "fides" }
+  ```
+- `root_markers` :
+  ```lua
+  { "ark.toml", ".git" }
   ```
 
 ---
@@ -11699,7 +11884,7 @@ Default config:
 
 https://github.com/dotnet/roslyn
 
-The server can be installed as a dotnet tool (see https://github.com/dotnet/roslyn/blob/main/src/LanguageServer/Microsoft.CodeAnalysis.LanguageServer/README.md).
+The server can be installed as a dotnet tool (see https://github.com/dotnet/roslyn/blob/main/src/LanguageServer/roslyn-language-server/README.md).
 This command will install the server in ~/.dotnet/tools:
 ```bash
 dotnet tool install --global roslyn-language-server --prerelease
@@ -12101,7 +12286,7 @@ vim.lsp.enable('rust_analyzer')
 ```
 
 Default config:
-- `before_init`: [../lsp/rust_analyzer.lua:94](../lsp/rust_analyzer.lua#L94)
+- `before_init`: [../lsp/rust_analyzer.lua:96](../lsp/rust_analyzer.lua#L96)
 - `capabilities` :
   ```lua
   {
@@ -12121,8 +12306,8 @@ Default config:
   ```lua
   { "rust" }
   ```
-- `on_attach`: [../lsp/rust_analyzer.lua:94](../lsp/rust_analyzer.lua#L94)
-- `root_dir`: [../lsp/rust_analyzer.lua:94](../lsp/rust_analyzer.lua#L94)
+- `on_attach`: [../lsp/rust_analyzer.lua:96](../lsp/rust_analyzer.lua#L96)
+- `root_dir`: [../lsp/rust_analyzer.lua:96](../lsp/rust_analyzer.lua#L96)
 - `settings` :
   ```lua
   {
@@ -12273,6 +12458,48 @@ Default config:
 - `root_markers` :
   ```lua
   { "Akku.manifest", ".git" }
+  ```
+
+---
+
+## scilab_ls
+
+https://gitlab.com/scilab/scilab
+
+Integrated LSP server of Scilab, a FOSS software for numerical computation
+
+Connects to a running LSP on a specified port or
+launches a new scilab instance with a language server enabled.
+
+Configure with `port` and `launch_scilab` parameters:
+```lua
+vim.lsp.config("scilab_ls", {
+  port = 50000,
+  launch_scilab = {
+    enable = true,
+    command = { "scilab-cli" },
+    after_banner_wait = 100
+  }
+})
+```
+
+None of the described parameters are mandatory.
+Default behaviour is to launch a new Scilab instance on a free port.
+
+Snippet to enable the language server:
+```lua
+vim.lsp.enable('scilab_ls')
+```
+
+Default config:
+- `cmd`: [../lsp/scilab_ls.lua:115](../lsp/scilab_ls.lua#L115)
+- `filetypes` :
+  ```lua
+  { "scilab" }
+  ```
+- `root_markers` :
+  ```lua
+  { ".git" }
   ```
 
 ---
@@ -13008,7 +13235,7 @@ Default config:
 
 ## solidity_ls_nomicfoundation
 
-https://github.com/NomicFoundation/hardhat-vscode/blob/development/server/README.md
+https://github.com/NomicFoundation/hardhat-vscode/blob/main/server/README.md
 
 `nomicfoundation-solidity-language-server` can be installed via `npm`:
 
@@ -13367,7 +13594,7 @@ Default config:
   ```
 - `root_markers` :
   ```lua
-  { ".sqruff", ".git" }
+  { ".sqruff", ".sqruff.ini", "sqruff.toml", ".git" }
   ```
 
 ---
@@ -13636,7 +13863,7 @@ Default config:
   ```
 - `filetypes` :
   ```lua
-  { "lua" }
+  { "lua", "luau" }
   ```
 - `root_markers` :
   ```lua
@@ -14121,13 +14348,23 @@ npm install -g @tailwindcss/language-server
 To manually set the config file or CSS entry-point, see:
 https://github.com/tailwindlabs/tailwindcss-intellisense#tailwindcssexperimentalconfigfile
 
+Only attaches in projects with a Tailwind marker. If yours has none (e.g. the CDN script),
+use the git root:
+```lua
+vim.lsp.config('tailwindcss', {
+  root_dir = function(bufnr, on_dir)
+    on_dir(vim.fs.root(bufnr, '.git'))
+  end,
+})
+```
+
 Snippet to enable the language server:
 ```lua
 vim.lsp.enable('tailwindcss')
 ```
 
 Default config:
-- `before_init`: [../lsp/tailwindcss.lua:14](../lsp/tailwindcss.lua#L14)
+- `before_init`: [../lsp/tailwindcss.lua:24](../lsp/tailwindcss.lua#L24)
 - `capabilities` :
   ```lua
   {
@@ -14138,12 +14375,12 @@ Default config:
     }
   }
   ```
-- `cmd`: [../lsp/tailwindcss.lua:14](../lsp/tailwindcss.lua#L14)
+- `cmd`: [../lsp/tailwindcss.lua:24](../lsp/tailwindcss.lua#L24)
 - `filetypes` :
   ```lua
   { "aspnetcorerazor", "astro", "astro-markdown", "blade", "clojure", "django-html", "htmldjango", "edge", "eelixir", "elixir", "ejs", "erb", "eruby", "gohtml", "gohtmltmpl", "haml", "handlebars", "hbs", "html", "htmlangular", "html-eex", "heex", "jade", "leaf", "liquid", "markdown", "mdx", "mustache", "njk", "nunjucks", "php", "razor", "slim", "twig", "css", "less", "postcss", "sass", "scss", "stylus", "sugarss", "javascript", "javascriptreact", "reason", "rescript", "typescript", "typescriptreact", "vue", "svelte", "templ" }
   ```
-- `root_dir`: [../lsp/tailwindcss.lua:14](../lsp/tailwindcss.lua#L14)
+- `root_dir`: [../lsp/tailwindcss.lua:24](../lsp/tailwindcss.lua#L24)
 - `settings` :
   ```lua
   {
@@ -14178,6 +14415,8 @@ Default config:
 
 https://taplo.tamasfe.dev/cli/usage/language-server.html
 
+WARNING: `taplo` is no longer maintained, consider setting up [tombi](#tombi) instead.
+
 Language server for Taplo, a TOML toolkit.
 
 `taplo-cli` can be installed via `cargo`:
@@ -14199,6 +14438,7 @@ Default config:
   ```lua
   { "toml" }
   ```
+- `on_init`: [../lsp/taplo.lua:15](../lsp/taplo.lua#L15)
 - `root_markers` :
   ```lua
   { ".taplo.toml", "taplo.toml", ".git" }
@@ -15172,6 +15412,58 @@ Default config:
 
 ---
 
+## tsrs
+
+https://github.com/oxc-project/tsrs
+
+`tsrs` is a Rust port of the TypeScript 7 compiler and language server (`tsgo`).
+
+`tsrs` can be installed via npm `npm install tsrs`, or built from source with
+`cargo build --release -p tsrs_cli`.
+
+Snippet to enable the language server:
+```lua
+vim.lsp.enable('tsrs')
+```
+
+Default config:
+- `cmd`: [../lsp/tsrs.lua:11](../lsp/tsrs.lua#L11)
+- `filetypes` :
+  ```lua
+  { "javascript", "javascriptreact", "typescript", "typescriptreact" }
+  ```
+- `root_dir`: [../lsp/tsrs.lua:11](../lsp/tsrs.lua#L11)
+- `settings` :
+  ```lua
+  {
+    typescript = {
+      inlayHints = {
+        enumMemberValues = {
+          enabled = true
+        },
+        functionLikeReturnTypes = {
+          enabled = true
+        },
+        parameterNames = {
+          enabled = "literals",
+          suppressWhenArgumentMatchesName = true
+        },
+        parameterTypes = {
+          enabled = true
+        },
+        propertyDeclarationTypes = {
+          enabled = true
+        },
+        variableTypes = {
+          enabled = true
+        }
+      }
+    }
+  }
+  ```
+
+---
+
 ## ttags
 
 https://github.com/npezza93/ttags
@@ -15561,7 +15853,7 @@ Default config:
   ```
 - `root_markers` :
   ```lua
-  { "unocss.config.js", "unocss.config.ts", "uno.config.js", "uno.config.ts" }
+  { "unocss.config.js", "unocss.config.mjs", "unocss.config.cjs", "unocss.config.ts", "unocss.config.mts", "unocss.config.cts", "uno.config.js", "uno.config.mjs", "uno.config.cjs", "uno.config.ts", "uno.config.mts", "uno.config.cts" }
   ```
 - `workspace_required` : `true`
 
@@ -15754,7 +16046,7 @@ A linter and formatter for verilog and SystemVerilog files.
 Release binaries can be downloaded from [here](https://github.com/chipsalliance/verible/releases)
 and placed in a directory on PATH.
 
-See https://github.com/chipsalliance/verible/tree/master/verilog/tools/ls/README.md for options.
+See https://github.com/chipsalliance/verible/tree/master/verible/verilog/tools/ls/README.md for options.
 
 Snippet to enable the language server:
 ```lua
