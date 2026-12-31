@@ -167,6 +167,9 @@ This table lists only skills stored in this repository.
 
 The [README external resources](../README.md#external-resources) define which skills come from upstream repositories.
 Local skills remain outside that dependency list.
+Each external skill directory and each of its subdirectories has the `exact_` prefix.
+Chezmoi then removes a deployed file after upstream removes it from that skill.
+The `exact_` attribute applies only to the direct entries of a directory, so every subdirectory needs the prefix.
 
 | Skill | Purpose | Origin |
 | --- | --- | --- |
@@ -178,20 +181,20 @@ Local skills remain outside that dependency list.
 | [session-performance-report](../dot_skills/session-performance-report/SKILL.md) | Measure local Qwen Code or Codex session logs. | Local |
 | [stronger-skill](../dot_skills/stronger-skill/SKILL.md) | Create, review, and revise agent skills. | Local |
 | [upgrade-dotfile-deps](../dot_skills/upgrade-dotfile-deps/SKILL.md) | Inspect and update dependencies listed in the README. | Local |
-| [caveman](../dot_skills/caveman/SKILL.md) | Use terse replies while retaining technical facts. | External |
-| [caveman-commit](../dot_skills/caveman-commit/SKILL.md) | Write concise Conventional Commits messages. | External |
-| [convert-documents-to-markdown](../dot_skills/convert-documents-to-markdown/SKILL.md) | Convert office documents and PDFs to Markdown with anydoc. | External |
-| [interface-kit](../dot_skills/interface-kit/SKILL.md) | Implement accessible interfaces, components, and animation. | External |
-| [modern-web-guidance](../dot_skills/modern-web-guidance/SKILL.md) | Consult bundled guidance for current web development practices. | External |
-| [ponytail](../dot_skills/ponytail/SKILL.md) | Make the smallest complete code change. | External |
-| [ponytail-audit](../dot_skills/ponytail-audit/SKILL.md) | Audit a complete repository without changes. | External |
-| [ponytail-debt](../dot_skills/ponytail-debt/SKILL.md) | List shortcut comments as a debt ledger. | External |
-| [ponytail-gain](../dot_skills/ponytail-gain/SKILL.md) | Show published benchmark savings. | External |
-| [ponytail-help](../dot_skills/ponytail-help/SKILL.md) | Show the ponytail command reference. | External |
-| [ponytail-review](../dot_skills/ponytail-review/SKILL.md) | Review a change for correctness, safety, performance, and unnecessary code. | External |
-| [ponytail-task-to-pr](../dot_skills/ponytail-task-to-pr/SKILL.md) | Turn a task into a reviewed GitHub PR. Runs only when called by name. | External |
-| [show-me](../dot_skills/show-me/SKILL.md) | Explain a topic with diagrams and focused visual artifacts. | External |
-| [write-docs](../dot_skills/write-docs/SKILL.md) | Write and revise technical documents. | External |
+| [caveman](../dot_skills/exact_caveman/SKILL.md) | Use terse replies while retaining technical facts. | External |
+| [caveman-commit](../dot_skills/exact_caveman-commit/SKILL.md) | Write concise Conventional Commits messages. | External |
+| [convert-documents-to-markdown](../dot_skills/exact_convert-documents-to-markdown/SKILL.md) | Convert office documents and PDFs to Markdown with anydoc. | External |
+| [interface-kit](../dot_skills/exact_interface-kit/SKILL.md) | Implement accessible interfaces, components, and animation. | External |
+| [modern-web-guidance](../dot_skills/exact_modern-web-guidance/SKILL.md) | Consult bundled guidance for current web development practices. | External |
+| [ponytail](../dot_skills/exact_ponytail/SKILL.md) | Make the smallest complete code change. | External |
+| [ponytail-audit](../dot_skills/exact_ponytail-audit/SKILL.md) | Audit a complete repository without changes. | External |
+| [ponytail-debt](../dot_skills/exact_ponytail-debt/SKILL.md) | List shortcut comments as a debt ledger. | External |
+| [ponytail-gain](../dot_skills/exact_ponytail-gain/SKILL.md) | Show published benchmark savings. | External |
+| [ponytail-help](../dot_skills/exact_ponytail-help/SKILL.md) | Show the ponytail command reference. | External |
+| [ponytail-review](../dot_skills/exact_ponytail-review/SKILL.md) | Review a change for correctness, safety, performance, and unnecessary code. | External |
+| [ponytail-task-to-pr](../dot_skills/exact_ponytail-task-to-pr/SKILL.md) | Turn a task into a reviewed GitHub PR. Runs only when called by name. | External |
+| [show-me](../dot_skills/exact_show-me/SKILL.md) | Explain a topic with diagrams and focused visual artifacts. | External |
+| [write-docs](../dot_skills/exact_write-docs/SKILL.md) | Write and revise technical documents. | External |
 
 ## Inventory source
 
