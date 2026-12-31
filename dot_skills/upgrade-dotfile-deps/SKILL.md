@@ -63,15 +63,22 @@ Other repositories keep their manifest scope and category rules.
 ## Tool constraints
 
 Use user-level tools and host permissions. A fallback source requires the same network authority as the original source.
+
+For GitHub API reads, run `gh auth status` once per task. If it passes, send every API call through `gh api`, such as `gh api repos/O/R/releases/latest --jq .tag_name`.
+The authorized CLI avoids the low unauthenticated rate limit and reaches private repositories.
+If `gh` is absent or the check fails, use `curl` on `https://api.github.com/...` and record the unauthenticated route.
+Never print the token or add it to commands.
+
 If GitHub fetches fail, use this source order:
 
 1. Plain clone or fetch.
 2. Release tarball through `https://ghfast.top/https://github.com/...`.
 3. Codeload tarball through `https://codeload.github.com/O/R/tar.gz/refs/heads/BR`.
-4. Tree listing from `api.github.com/repos/O/R/git/trees/BR?recursive=1`, then `raw.githubusercontent.com` files.
+4. Tree listing from the GitHub API path `repos/O/R/git/trees/BR?recursive=1`, then `raw.githubusercontent.com` files.
 
 Codeload does not support byte-range resume. Fetch huge-repository subsets directly instead of cloning mpv.
-For the latest release tag, read the `Location` header of `curl -sSI https://github.com/O/R/releases/latest`.
+For the latest release tag, use the `gh api` example above.
+Without authorized `gh`, read the `Location` header of `curl -sSI https://github.com/O/R/releases/latest`.
 If `chezmoi` is not on `PATH`, download a release binary to `/tmp`.
 Use nvim `--headless`, never `-es`, which can read stdin as Ex commands and bypass intended `-c` checks.
 Set `XDG_CACHE_HOME`, `XDG_DATA_HOME`, and `XDG_STATE_HOME` to task-owned paths under `/tmp` for headless nvim.
@@ -122,7 +129,7 @@ Network authority unavailable: **STOP** with the exact fetch and permission limi
 **Step:** Compare directories with `diff -rq --exclude=.git` and files with `cmp`.
 For external skills, compare the vendored directory with its staged copy from External skill directory names.
 For restructured sources, resolve vendored basenames to upstream paths and compare directory layouts.
-For versioned files, compare declared versions with `api.github.com/repos/O/R/releases/latest`.
+For versioned files, compare declared versions with the latest release tag from Tool constraints.
 For the Maple Mono external, compare the tag in `url` with the latest tag. The state is `SAME` or `BEHIND`.
 Count changed files and lines.
 
